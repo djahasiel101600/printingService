@@ -1,8 +1,8 @@
 from django.db.models import Q
-from rest_framework import filters, generics, mixins, permissions, viewsets
+from rest_framework import filters, generics, mixins, permissions, serializers, viewsets
 from rest_framework.response import Response
 
-from apps.activitylog.services import log_activity
+from apps.activitylog.services import log_activity, model_snapshot
 from apps.pricing.views import IsShopAdmin
 
 from .models import Product
@@ -50,6 +50,34 @@ class AdminProductViewSet(mixins.CreateModelMixin, mixins.ListModelMixin,
     search_fields = ["name", "description", "category"]
     ordering_fields = ["display_order", "name", "price", "updated_at"]
     ordering = ["display_order", "name", "id"]
+    SNAPSHOT_FIELDS = (
+        "name", "slug", "description", "category", "price", "unit_label",
+        "min_quantity", "max_quantity", "is_active", "is_featured",
+        "display_order", "default_spec", "instructions", "cover_image",
+    )
+
+    def _audit_failure(self, exc, *, instance=None):
+        action = "update" if self.action == "partial_update" else self.action
+        log_activity(
+            self.request.user, f"catalogue.product.{action}", object_type="catalogue_product",
+            object_id=instance.pk if instance else None,
+            object_repr=instance.name if instance else "New catalogue product",
+            detail="Catalogue product validation failed.",
+            changes={
+                "before": model_snapshot(instance, self.SNAPSHOT_FIELDS) if instance else None,
+                "errors": exc.detail,
+            },
+            outcome="failure", request_id=str(getattr(self.request, "request_id", "") or ""),
+        )
+
+    def handle_exception(self, exc):
+        if isinstance(exc, serializers.ValidationError) and getattr(self.request.user, "is_shop_admin", False):
+            instance = None
+            pk = self.kwargs.get("pk")
+            if pk:
+                instance = self.queryset.filter(pk=pk).first()
+            self._audit_failure(exc, instance=instance)
+        return super().handle_exception(exc)
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -71,9 +99,12 @@ class AdminProductViewSet(mixins.CreateModelMixin, mixins.ListModelMixin,
             object_repr=product.name, object_id=product.pk,
             detail=f"Price {product.price / 100:.2f} PHP/{product.unit_label}."
                    + (" Cover image uploaded." if product.cover_image else ""),
+            changes={"before": None, "after": model_snapshot(product, self.SNAPSHOT_FIELDS)},
+            request_id=str(getattr(self.request, "request_id", "") or ""),
         )
 
     def perform_update(self, serializer):
+        before = model_snapshot(serializer.instance, self.SNAPSHOT_FIELDS)
         old_price = serializer.instance.price
         old_active = serializer.instance.is_active
         old_cover = serializer.instance.cover_image.name if serializer.instance.cover_image else None
@@ -87,15 +118,20 @@ class AdminProductViewSet(mixins.CreateModelMixin, mixins.ListModelMixin,
             object_repr=product.name, object_id=product.pk,
             detail=f"Price {old_price / 100:.2f} -> {product.price / 100:.2f} PHP; "
                    f"active {old_active} -> {product.is_active}." + cover_change,
+            changes={"before": before, "after": model_snapshot(product, self.SNAPSHOT_FIELDS)},
+            request_id=str(getattr(self.request, "request_id", "") or ""),
         )
 
     def perform_destroy(self, instance):
+        before = model_snapshot(instance, self.SNAPSHOT_FIELDS)
         if instance.is_active:
             instance.is_active = False
             instance.save(update_fields=["is_active", "updated_at"])
             log_activity(
                 self.request.user, "catalogue.product.archive", object_type="catalogue_product",
                 object_repr=instance.name, object_id=instance.pk,
+                changes={"before": before, "after": model_snapshot(instance, self.SNAPSHOT_FIELDS)},
+                request_id=str(getattr(self.request, "request_id", "") or ""),
             )
 
     def destroy(self, request, *args, **kwargs):

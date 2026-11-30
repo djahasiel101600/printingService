@@ -3,7 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 import AdminCustomersPage from "@/pages/AdminCustomersPage";
 import AdminSettingsPage from "@/pages/AdminSettingsPage";
@@ -99,6 +99,54 @@ function renderAt(path: string, pattern: string, element: ReactNode) {
   return { client, ...view };
 }
 
+const quickEstimate: EstimateResponse = {
+  total_pages: 1,
+  files: [{
+    name: "notes.pdf",
+    file_type: "pdf",
+    page_count: 1,
+    size: 1024,
+    print_ready: true,
+    color_analysis: {
+      pages: [{ page: 1, mode: "mono", analyzed: true, color_ratio: 0, max_chroma: 0, confidence: "high" }],
+      complete: true,
+      warning: "",
+    },
+  }],
+};
+
+const quickCapabilities = {
+  printMode: "normal",
+  colorModes: ["mono", "color"],
+  resolutions: [],
+  paperSizes: [{
+    paperSize: "ps_a4",
+    paperTypes: [{
+      paperType: "pt_plainpaper",
+      borderless: false,
+      paperSources: [],
+      printQualities: ["normal", "high"],
+      doubleSided: false,
+    }],
+  }],
+};
+
+async function reachQuickPrintReview(
+  container: HTMLElement,
+  user: ReturnType<typeof userEvent.setup>,
+) {
+  const upload = container.querySelector('input[type="file"]') as HTMLInputElement;
+  await user.upload(upload, new File(["pdf"], "notes.pdf", { type: "application/pdf" }));
+  await user.click(screen.getByRole("button", { name: /continue/i }));
+  expect(await screen.findByText("Print settings", { exact: true })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /continue/i }));
+  expect(await screen.findByText("Notes for the shop", { exact: true })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /continue/i }));
+  await user.click(await screen.findByRole("button", { name: /pay in full/i }));
+  await user.click(screen.getByRole("button", { name: /continue/i }));
+  expect(await screen.findByText("Review your order", { exact: true })).toBeInTheDocument();
+}
+
 beforeAll(() => {
   Object.defineProperty(window.HTMLElement.prototype, "hasPointerCapture", {
     configurable: true,
@@ -136,6 +184,10 @@ beforeEach(() => {
   getMock.mockReset();
   postMock.mockReset();
   putMock.mockReset();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("admin customer directory", () => {
@@ -316,5 +368,166 @@ describe("pay upon pickup settings", () => {
     expect(screen.getByText("Pay upon pickup is currently disabled by the shop.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /continue/i })).toBeDisabled();
     expect(postMock.mock.calls.some(([url]) => url === "/orders/")).toBe(false);
+  });
+});
+
+describe("asynchronous file processing UI", () => {
+  it("waits for quick-print processing before starting checkout", async () => {
+    const user = userEvent.setup();
+    const pendingOrder: Order = {
+      ...catalogueOrder,
+      id: 91,
+      tracking_id: "PSP-PROC-001",
+      status: "draft",
+      processing_status: "pending",
+      processing_error_code: "",
+      files: [{ ...catalogueOrder.files[0], processing_status: "pending" }],
+    };
+    const readyOrder: Order = {
+      ...pendingOrder,
+      status: "awaiting_payment",
+      processing_status: "ready",
+      files: [{ ...catalogueOrder.files[0], processing_status: "ready" }],
+    };
+    let ready = false;
+    getMock.mockImplementation(async (url: string) => {
+      if (url === "/payments/settings/") return { data: { allow_pay_on_pickup: true } };
+      if (url === "/printing/capabilities/") return { data: quickCapabilities };
+      if (url === "/orders/91/") return { data: ready ? readyOrder : pendingOrder };
+      return { data: {} };
+    });
+    postMock.mockImplementation(async (url: string) => {
+      if (url === "/orders/estimate/") return { data: quickEstimate };
+      if (url === "/orders/quote/") return { data: catalogueQuote };
+      if (url === "/orders/") return { data: { order: pendingOrder, quote: catalogueQuote } };
+      if (url === "/payments/checkout/") return { data: {
+        method: "qrph",
+        payment_id: 501,
+        amount_peso: 60,
+        qr_image_url: "data:image/png;base64,QR==",
+        mock_mode: true,
+      } };
+      return { data: {} };
+    });
+    const { client, container } = renderAt("/q", "/q", <QuickPrintPage />);
+
+    await reachQuickPrintReview(container, user);
+    await user.click(screen.getByRole("button", { name: /place order/i }));
+    expect(await screen.findByRole("status", { name: "File processing status" }))
+      .toHaveTextContent("Preparing your files");
+    expect(postMock.mock.calls.some(([url]) => url === "/payments/checkout/")).toBe(false);
+
+    ready = true;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["order", "91"] });
+    });
+    expect(await screen.findByText("Scan to pay with QR Ph", { exact: true })).toBeInTheDocument();
+    expect(postMock).toHaveBeenCalledWith("/payments/checkout/", {
+      order_id: 91,
+      method: "qrph",
+      payment_type: "full",
+    });
+  });
+
+  it("shows safe quick-print failure copy without starting checkout", async () => {
+    const user = userEvent.setup();
+    const pendingOrder: Order = {
+      ...catalogueOrder,
+      id: 92,
+      tracking_id: "PSP-PROC-002",
+      status: "draft",
+      processing_status: "pending",
+      files: [{ ...catalogueOrder.files[0], processing_status: "pending" }],
+    };
+    const failedOrder: Order = {
+      ...pendingOrder,
+      processing_status: "failed",
+      processing_error_code: "processing_unavailable",
+      files: [{ ...catalogueOrder.files[0], processing_status: "failed", processing_error_code: "processing_unavailable" }],
+    };
+    getMock.mockImplementation(async (url: string) => {
+      if (url === "/payments/settings/") return { data: { allow_pay_on_pickup: true } };
+      if (url === "/printing/capabilities/") return { data: quickCapabilities };
+      if (url === "/orders/92/") return { data: failedOrder };
+      return { data: {} };
+    });
+    postMock.mockImplementation(async (url: string) => {
+      if (url === "/orders/estimate/") return { data: quickEstimate };
+      if (url === "/orders/quote/") return { data: catalogueQuote };
+      if (url === "/orders/") return { data: { order: pendingOrder, quote: catalogueQuote } };
+      return { data: {} };
+    });
+    const { container } = renderAt("/q", "/q", <QuickPrintPage />);
+
+    await reachQuickPrintReview(container, user);
+    await user.click(screen.getByRole("button", { name: /place order/i }));
+    const alert = await screen.findByRole("alert", { name: "File processing status" });
+    expect(alert).toHaveTextContent("File preparation needs attention");
+    expect(alert).toHaveTextContent("Your order is saved");
+    expect(screen.queryByText("processing_unavailable")).not.toBeInTheDocument();
+    expect(postMock.mock.calls.some(([url]) => url === "/payments/checkout/")).toBe(false);
+    expect(screen.getByRole("link", { name: "Open order details" })).toHaveAttribute("href", "/orders/92");
+  });
+
+  it("polls order detail and opens payment only when processing is ready", async () => {
+    vi.useFakeTimers();
+    const pendingOrder: Order = {
+      ...catalogueOrder,
+      status: "awaiting_payment",
+      processing_status: "processing",
+      files: [{ ...catalogueOrder.files[0], processing_status: "processing" }],
+    };
+    const readyOrder: Order = {
+      ...pendingOrder,
+      processing_status: "ready",
+      files: [{ ...catalogueOrder.files[0], processing_status: "ready" }],
+    };
+    let ready = false;
+    getMock.mockImplementation(async (url: string) => {
+      if (url === "/payments/settings/") return { data: { allow_pay_on_pickup: true } };
+      if (url === "/orders/17/") return { data: ready ? readyOrder : pendingOrder };
+      return { data: {} };
+    });
+    const { client } = renderAt("/orders/17", "/orders/:id", <OrderDetailPage />);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByRole("status", { name: "File processing status" }))
+      .toHaveTextContent("Still preparing your files");
+    expect(screen.queryByRole("button", { name: /pay now/i })).not.toBeInTheDocument();
+
+    ready = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4010);
+    });
+    expect(getMock.mock.calls.filter(([url]) => url === "/orders/17/").length).toBeGreaterThanOrEqual(2);
+    expect(client.getQueryData<Order>(["order", "17", "auth"])?.processing_status).toBe("ready");
+    expect(screen.getByRole("button", { name: /pay now/i })).toBeEnabled();
+  });
+
+  it("disables revision resubmission while revised files are processing", async () => {
+    const revisionOrder: Order = {
+      ...catalogueOrder,
+      status: "revision_requested",
+      revision_note: "Please upload a clearer scan.",
+      processing_status: "processing",
+      files: [{
+        ...catalogueOrder.files[0],
+        current_version: 2,
+        processing_status: "processing",
+      }],
+    };
+    getMock.mockImplementation(async (url: string) => ({
+      data: url === "/payments/settings/"
+        ? { allow_pay_on_pickup: true }
+        : revisionOrder,
+    }));
+    renderAt("/orders/17", "/orders/:id", <OrderDetailPage />);
+
+    const submit = await screen.findByRole("button", { name: "Submit revised files for review" });
+    expect(submit).toBeDisabled();
+    expect(screen.getByText(/Submission opens when processing finishes/i)).toBeInTheDocument();
+    expect(postMock).not.toHaveBeenCalled();
   });
 });

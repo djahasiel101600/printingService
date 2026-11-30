@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ExternalLink,
   FileText,
+  Gift,
   MapPin,
   Printer,
   QrCode,
@@ -17,6 +18,7 @@ import { Link } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
 import { fetchAllCatalogueProducts } from "@/lib/catalogue";
+import { fetchActivePromotions } from "@/lib/promotions";
 import { cn, formatPeso } from "@/lib/utils";
 
 const STEPS = [
@@ -145,6 +147,12 @@ function OrderSlip() {
 }
 
 export default function HomePage() {
+  const promotionsQuery = useQuery({
+    queryKey: ["active-promotions"],
+    queryFn: fetchActivePromotions,
+    retry: false,
+  });
+  const activePromotion = promotionsQuery.data?.[0];
   const catalogueProductsQuery = useQuery({
     queryKey: ["catalogue-products", "all"],
     queryFn: () => fetchAllCatalogueProducts(),
@@ -154,6 +162,22 @@ export default function HomePage() {
 
   return (
     <div className="space-y-20 sm:space-y-28">
+      {activePromotion && (
+        <Link
+          to={`/offers/${activePromotion.slug}`}
+          className="group flex flex-col gap-4 rounded-2xl border border-primary/40 bg-primary/5 p-5 transition-colors hover:bg-primary/10 sm:flex-row sm:items-center sm:justify-between sm:p-6"
+        >
+          <div className="flex items-start gap-4">
+            <span className="rounded-xl bg-primary p-3 text-primary-foreground"><Gift className="h-6 w-6" aria-hidden="true" /></span>
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wide text-primary">Limited-time offer</p>
+              <h2 className="mt-1 text-xl font-bold">{activePromotion.banner_text || activePromotion.landing_title || activePromotion.name}</h2>
+              {activePromotion.ends_at && <p className="mt-1 text-sm text-muted-foreground">Ends {new Date(activePromotion.ends_at).toLocaleDateString("en-PH", { dateStyle: "long" })}</p>}
+            </div>
+          </div>
+          <span className="flex shrink-0 items-center gap-2 text-sm font-semibold text-primary">See the offer <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" /></span>
+        </Link>
+      )}
       {/* ------------------------------------------------------------ hero */}
       <section
         aria-labelledby="hero-title"
@@ -199,6 +223,10 @@ export default function HomePage() {
                 <Link to="/track">Track an order</Link>
               </Button>
             </div>
+            <p className="mt-4 text-sm text-muted-foreground">
+              <Link to="/register" className="font-semibold text-primary underline-offset-4 hover:underline">Create a free account</Link>{" "}
+              to keep every order, verification, and pickup update in one place.
+            </p>
 
             <ul className="mt-8 flex flex-col gap-2 text-sm text-muted-foreground sm:flex-row sm:flex-wrap sm:gap-x-6">
               {ASSURANCES.map((item) => (
@@ -304,7 +332,7 @@ export default function HomePage() {
                 </p>
               </div>
               <Button asChild variant="outline">
-                <Link to="/order?mode=catalogue">Browse catalogue</Link>
+                <Link to="/catalogue">Browse catalogue</Link>
               </Button>
             </div>
 
@@ -360,7 +388,9 @@ export default function HomePage() {
                         </div>
                         <div className="mt-5 flex flex-1 flex-col">
                           <h3 className="text-lg font-semibold">
-                            {product.name}
+                            <Link to={`/catalogue/${product.slug}`} className="hover:underline">
+                              {product.name}
+                            </Link>
                           </h3>
                           {product.description && (
                             <p className="mt-2 flex-1 text-sm leading-relaxed text-muted-foreground">
@@ -375,7 +405,10 @@ export default function HomePage() {
                               per {product.unit_label}
                             </span>
                           </p>
-                          <Button asChild className="mt-4 w-full">
+                          <Button asChild variant="outline" className="mt-3 w-full">
+                            <Link to={`/catalogue/${product.slug}`}>View details</Link>
+                          </Button>
+                          <Button asChild className="mt-2 w-full">
                             <Link to={`/order?mode=catalogue&product=${product.id}`}>
                               Order this service{" "}
                               <ArrowRight aria-hidden className="ml-2 h-4 w-4" />

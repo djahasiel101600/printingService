@@ -1,0 +1,64 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page_title }} | Printing Service</title>
+  <meta name="description" content="{{ page_description|truncatechars:180 }}">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{{ page_title }}">
+  <meta property="og:description" content="{{ page_description|truncatechars:180 }}">
+  <meta property="og:url" content="{{ request.build_absolute_uri }}">
+  {% if product.cover_image %}<meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{{ product.cover_image.url }}">{% endif %}
+  <meta name="twitter:card" content="summary_large_image">
+  <style>
+    :root { color-scheme: light; font-family: Inter, system-ui, sans-serif; }
+    body { margin: 0; background: #f6f7fb; color: #172033; }
+    main { max-width: 760px; margin: 8vh auto; padding: 40px; background: white; border-radius: 24px; box-shadow: 0 20px 60px #17203314; }
+    .eyebrow { color: #4f46e5; font-weight: 800; text-transform: uppercase; letter-spacing: .12em; font-size: 12px; }
+    h1 { font-size: clamp(34px, 7vw, 58px); line-height: 1.05; margin: 16px 0; }
+    p { font-size: 18px; line-height: 1.65; color: #4b5563; }
+    .offer { background: #eef2ff; border: 1px solid #c7d2fe; padding: 20px; border-radius: 16px; margin: 24px 0; }
+    .code { font: 700 24px ui-monospace, monospace; letter-spacing: .08em; color: #3730a3; }
+    .cta { display: inline-block; background: #4f46e5; color: white; text-decoration: none; padding: 16px 24px; border-radius: 12px; font-weight: 800; }
+    .terms { font-size: 14px; margin-top: 28px; }
+    @media (max-width: 600px) { main { margin: 0; min-height: 100vh; border-radius: 0; padding: 28px; } }
+  </style>
+</head>
+<body>
+<main>
+  <div class="eyebrow">Limited-time offer</div>
+  <h1>{{ page_title }}</h1>
+  <p>{{ page_description|linebreaksbr }}</p>
+  {% if product %}
+  <div class="offer">
+    <strong>Featured product:</strong> {{ product.name }}
+    {% if promotion.benefit_type == "free_product" %}<br>Get {{ promotion.free_quantity }} free when you qualify.{% endif %}
+  </div>
+  {% endif %}
+  {% if display_code %}<p>Use code <span class="code">{{ display_code.code }}</span> at checkout.</p>{% endif %}
+  {% if promotion.is_live %}
+    {% if product %}
+      <a class="cta" href="{{ frontend_url }}/order?mode=catalogue&amp;product={{ product.pk }}&amp;promotion={{ promotion.slug }}">{{ promotion.cta_label }}</a>
+    {% else %}
+      <a class="cta" href="{{ frontend_url }}/order?promotion={{ promotion.slug }}">{{ promotion.cta_label }}</a>
+    {% endif %}
+  {% else %}
+    <p><strong>This offer has ended or is paused.</strong> Browse the catalogue for current products and prices.</p>
+    <a class="cta" href="{{ frontend_url }}/catalogue">Browse the catalogue</a>
+  {% endif %}
+  {% if promotion.terms_text %}<div class="terms"><strong>Terms:</strong> {{ promotion.terms_text|linebreaksbr }}</div>{% endif %}
+</main>
+<script>
+  const params = new URLSearchParams(window.location.search);
+  const utm = Object.fromEntries(["utm_source", "utm_medium", "utm_campaign", "utm_content"].map(key => [key, params.get(key) || ""]));
+  fetch("/api/promotions/{{ promotion.slug }}/events/", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({event_type: "view", utm}),
+    keepalive: true,
+  }).catch(() => {});
+</script>
+</body>
+</html>

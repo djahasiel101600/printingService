@@ -8,7 +8,9 @@ import {
   Store,
   FilePlus2,
   FileText,
+  Gift,
   LogOut,
+  MailCheck,
   Menu,
   PackageSearch,
   Settings,
@@ -60,6 +62,7 @@ const CUSTOMER_NAV: NavItem[] = [
     show: (u) => !u?.is_shop_admin,
   },
   { to: "/track", label: "Track order", icon: PackageSearch, show: () => true },
+  { to: "/catalogue", label: "Catalogue", icon: Store, show: () => true },
   // Guests have no order history, so don't offer a page that can't work for them.
   { to: "/orders", label: "My orders", icon: ClipboardList, show: (u) => !!u },
 ];
@@ -82,6 +85,12 @@ const STAFF_NAV: NavItem[] = [
     to: "/admin/catalogue",
     label: "Catalogue",
     icon: Store,
+    show: (u) => !!u?.is_shop_admin,
+  },
+  {
+    to: "/admin/promotions",
+    label: "Promotions",
+    icon: Gift,
     show: (u) => !!u?.is_shop_admin,
   },
   {
@@ -316,6 +325,14 @@ function UserMenu({
             My orders
           </Link>
         </DropdownMenuItem>
+        {!user.email_verified && (
+          <DropdownMenuItem asChild>
+            <Link to="/verify-email">
+              <MailCheck className="h-4 w-4" aria-hidden="true" />
+              Verify email
+            </Link>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={logout}>
           <LogOut className="h-4 w-4" aria-hidden="true" />

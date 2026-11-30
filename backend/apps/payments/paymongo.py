@@ -28,13 +28,16 @@ API_BASE = "https://api.paymongo.com/v1"
 
 
 class PayMongoError(Exception):
-    pass
+    def __init__(self, message: str, *, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class PayMongoClient:
-    def __init__(self, mock_mode: bool | None = None):
+    def __init__(self, mock_mode: bool | None = None, idempotency_key: str | None = None):
         self.mock_mode = settings.PAYMONGO_MOCK_MODE if mock_mode is None else mock_mode
         self.secret_key = settings.PAYMONGO_SECRET_KEY
+        self.idempotency_key = idempotency_key
 
     # ------------------------------------------------------------------ http
     @staticmethod
@@ -59,13 +62,25 @@ class PayMongoClient:
         return {"Authorization": f"Basic {encoded}", "Content-Type": "application/json"}
 
     def _request(self, method: str, path: str, payload: dict | None = None) -> dict:
+        headers = self._auth_header()
+        if self.idempotency_key:
+            headers["Idempotency-Key"] = self.idempotency_key
         response = requests.request(
-            method, f"{API_BASE}{path}", headers=self._auth_header(), json=payload, timeout=30,
+            method, f"{API_BASE}{path}", headers=headers, json=payload, timeout=30,
         )
-        body = response.json() if response.content else {}
+        try:
+            body = response.json() if response.content else {}
+        except ValueError as exc:
+            raise PayMongoError(
+                f"PayMongo {method} {path} returned an invalid response ({response.status_code}).",
+                status_code=response.status_code,
+            ) from exc
         if response.status_code >= 400:
             errors = body.get("errors", body)
-            raise PayMongoError(f"PayMongo {method} {path} failed ({response.status_code}): {errors}")
+            raise PayMongoError(
+                f"PayMongo {method} {path} failed ({response.status_code}): {errors}",
+                status_code=response.status_code,
+            )
         return body
 
     # ----------------------------------------------------------------- mocks
@@ -159,3 +174,8 @@ class PayMongoClient:
             return {"id": f"rf_mock_{uuid.uuid4().hex[:24]}", "status": "succeeded", "amount": amount}
         body = {"data": {"attributes": {"payment_id": payment_id, "amount": amount, "reason": reason}}}
         return self._request("POST", "/refunds", body)["data"]["attributes"]
+
+    def retrieve_refund(self, refund_id: str) -> dict:
+        if self.mock_mode:
+            return {"id": refund_id, "status": "succeeded"}
+        return self._request("GET", f"/refunds/{refund_id}")["data"]["attributes"]

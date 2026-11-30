@@ -88,6 +88,13 @@ export async function fetchAllCatalogueProducts(
   return products;
 }
 
+export async function fetchCatalogueProduct(slug: string): Promise<CatalogueProduct> {
+  const { data } = await api.get<CatalogueProduct>(
+    `/catalogue/products/${encodeURIComponent(slug)}/`,
+  );
+  return data;
+}
+
 export async function fetchAdminCatalogueProducts(
   params: CatalogueProductQuery = {},
 ): Promise<Paginated<CatalogueProduct>> {

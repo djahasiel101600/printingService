@@ -1,8 +1,11 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, PackageOpen } from "lucide-react";
 import { Link } from "react-router-dom";
+import { toast } from "sonner";
 
 import { AsyncBoundary } from "@/components/AsyncBoundary";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -10,33 +13,53 @@ import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useAuth } from "@/components/auth";
-import { api, loadGuestOrders } from "@/lib/api";
-import type { Order } from "@/lib/types";
+import { api, apiErrorMessage, loadGuestOrders, removeGuestOrder } from "@/lib/api";
+import { claimGuestOrders } from "@/lib/promotions";
+import type { CustomerOrderListItem, Order, Paginated } from "@/lib/types";
+
+const PAGE_SIZE = 20;
 
 export default function MyOrdersPage() {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const guestRefs = loadGuestOrders();
+  const [page, setPage] = useState(1);
+  const claimMutation = useMutation({
+    mutationFn: () => claimGuestOrders(),
+    onSuccess: (data) => {
+      const claimed = new Set(data.claimed_orders);
+      for (const ref of guestRefs) {
+        if (claimed.has(ref.tracking_id)) removeGuestOrder(ref.id);
+      }
+      toast.success(data.count > 0 ? `${data.count} guest order${data.count === 1 ? "" : "s"} added to your account.` : "No matching guest orders found.");
+      queryClient.invalidateQueries({ queryKey: ["my-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["order"] });
+    },
+    onError: (error) => toast.error(apiErrorMessage(error)),
+  });
 
   // Signed in: one request for the account's orders.
   const myOrdersQuery = useQuery({
-    queryKey: ["my-orders"],
+    queryKey: ["my-orders", page],
     enabled: !!user,
+    placeholderData: keepPreviousData,
     queryFn: async () => {
-      const { data } = await api.get<Order[]>("/orders/mine/");
+      const { data } = await api.get<Paginated<CustomerOrderListItem>>(
+        "/orders/mine/",
+        { params: { page, page_size: PAGE_SIZE } },
+      );
       return data;
     },
   });
 
-  // Guest: fetch each order saved on this device, proving ownership with its
-  // tracking ID. Orders that can no longer be read are dropped from the list.
+  // Guest: the order-scoped cookie authorizes only the order most recently
+  // created or verified. Other saved references remain available through Track.
   const guestQueries = useQueries({
     queries: guestRefs.map((ref) => ({
-      queryKey: ["order", String(ref.id), `guest:${ref.tracking_id}`],
+      queryKey: ["order", String(ref.id), `guest:${ref.id}`],
       retry: false,
       queryFn: async () => {
-        const { data } = await api.get<Order>(`/orders/${ref.id}/`, {
-          params: { tracking_id: ref.tracking_id },
-        });
+        const { data } = await api.get<Order>(`/orders/${ref.id}/`);
         return data;
       },
     })),
@@ -48,7 +71,9 @@ export default function MyOrdersPage() {
     .map((e) => e.q.data as Order)
     .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
 
-  const orders = user ? myOrdersQuery.data : guestOrders;
+  const orders: (CustomerOrderListItem | Order)[] = user
+    ? myOrdersQuery.data?.results ?? []
+    : guestOrders;
   const isLoading = user
     ? myOrdersQuery.isLoading
     : guestQueries.some((q) => q.isPending && q.isFetching);
@@ -69,6 +94,26 @@ export default function MyOrdersPage() {
           </Button>
         }
       />
+
+      {user && !user.email_verified && (
+        <Alert>
+          <AlertDescription>
+            Verify your email to automatically link guest orders placed with {user.email}.{" "}
+            <Link to="/verify-email" className="font-semibold underline">Verify email</Link>
+          </AlertDescription>
+        </Alert>
+      )}
+      {user?.email_verified && guestRefs.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 p-4">
+          <div>
+            <p className="text-sm font-medium">Have guest orders on this device?</p>
+            <p className="text-xs text-muted-foreground">Link orders placed with your account email to your order history.</p>
+          </div>
+          <Button variant="outline" onClick={() => claimMutation.mutate()} disabled={claimMutation.isPending}>
+            {claimMutation.isPending ? "Linking…" : "Link guest orders"}
+          </Button>
+        </div>
+      )}
 
       <AsyncBoundary
         isLoading={isLoading}
@@ -133,7 +178,7 @@ export default function MyOrdersPage() {
               </CardHeader>
               <CardContent className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <div className="text-muted-foreground">
-                  {order.files.length} file(s) · ₱
+                  {"file_count" in order ? order.file_count : order.files.length} file(s) · ₱
                   {order.subtotal_peso.toFixed(2)}
                   {order.balance_due_peso > 0 && (
                     <span className="ml-2 text-attention">
@@ -148,6 +193,34 @@ export default function MyOrdersPage() {
             </Card>
           ))}
         </div>
+        {user && myOrdersQuery.data && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground">
+              {myOrdersQuery.data.count} order{myOrdersQuery.data.count === 1 ? "" : "s"}
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!myOrdersQuery.data.previous || myOrdersQuery.isFetching}
+                onClick={() => setPage((current) => Math.max(1, current - 1))}
+              >
+                Previous
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                Page {page} of {Math.max(1, Math.ceil(myOrdersQuery.data.count / PAGE_SIZE))}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!myOrdersQuery.data.next || myOrdersQuery.isFetching}
+                onClick={() => setPage((current) => current + 1)}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
       </AsyncBoundary>
     </div>
   );

@@ -256,7 +256,9 @@ class EpsonDeviceFlowViewTests(TestCase):
             response = self.api.get("/api/admin/epson/auth-url/")
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn("regenerate", response.json()["detail"].lower())
+        self.assertEqual(response.json()["code"], "epson_credentials_rejected")
+        self.assertNotIn("invalid_client", response.content.decode())
+        self.assertNotIn("401", response.json()["detail"])
 
     def test_auth_url_requires_configured_credentials(self):
         with override_settings(EPSON_CLIENT_ID="", EPSON_CLIENT_SECRET=""):

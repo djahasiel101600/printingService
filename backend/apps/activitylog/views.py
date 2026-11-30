@@ -15,7 +15,7 @@ class ActivityLogSerializer(serializers.ModelSerializer):
     class Meta:
         model = ActivityLog
         fields = ["id", "actor_email", "action", "object_type", "object_id",
-                  "object_repr", "detail", "created_at"]
+                  "object_repr", "detail", "changes", "outcome", "request_id", "created_at"]
         read_only_fields = fields
 
 

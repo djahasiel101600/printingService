@@ -185,16 +185,20 @@ class PrepareOnApprovalTests(AdminReviewTestCase):
         self.assertAlmostEqual(float(reader.pages[0].mediabox.width), A4_W, delta=1)
         self.assertAlmostEqual(float(reader.pages[0].mediabox.height), A4_H, delta=1)
 
-    def test_unexpected_preparation_failure_does_not_abort_approval(self):
+    def test_unexpected_preparation_failure_blocks_printer_submission(self):
         order = self.order_with_pdf()
         self.pay(order)
         with patch("apps.orders.services.print_prep.rebuild_print_file",
                    side_effect=RuntimeError("preparation failed")):
             response = self.act(order, "approve")
 
-        self.assertEqual(response.status_code, 200, response.content)
-        job = Order.objects.get(pk=order["id"]).print_jobs.get()
-        self.assertEqual(job.status, "executed")
+        self.assertEqual(response.status_code, 502, response.content)
+        self.assertEqual(response.json()["code"], "printer_submission_failed")
+        saved = Order.objects.get(pk=order["id"])
+        self.assertEqual(saved.status, Order.Status.ON_HOLD)
+        self.assertFalse(saved.print_jobs.exists())
+        self.assertEqual(saved.files.get().processing_status, "failed")
+        self.assertEqual(saved.files.get().processing_error_code, "print_preparation_failed")
 
     def test_borderless_lets_content_reach_the_sheet_edge(self):
         # A4-ratio source (2480×3508 = A4 @300dpi) so the fill reaches all
@@ -314,17 +318,24 @@ class DocumentPageSelectionTests(AdminReviewTestCase):
         final = self.api.get(self.preview_url(order, order_file["id"], "?variant=final"))
         self.assertEqual(len(pdf_bytes(final).pages), total)
 
-    def test_selecting_pages_unblocks_approval_for_a_document(self):
-        from apps.orders.models import Order
-
+    def test_paid_page_selection_cannot_reduce_the_price(self):
         order = self.submit([self.long_docx()])
         self.pay(order)
-        # Not printable yet: the printer cannot take a raw .docx.
-        self.assertEqual(self.act(order, "approve").status_code, 409)
 
         pages = self.api.patch(self.pages_url(order, order["files"][0]["id"]),
                                {"pages": [1, 2]}, format="json")
+        self.assertEqual(pages.status_code, 409, pages.content)
+        self.assertEqual(pages.json()["code"], "pricing_locked")
+        saved = Order.objects.get(pk=order["id"])
+        self.assertEqual(saved.files.get().page_selection, [])
+        self.assertEqual(saved.subtotal, order["subtotal"])
+
+    def test_selecting_pages_before_payment_unblocks_approval(self):
+        order = self.submit([self.long_docx()])
+        pages = self.api.patch(self.pages_url(order, order["files"][0]["id"]),
+                               {"pages": [1, 2]}, format="json")
         self.assertEqual(pages.status_code, 200, pages.content)
+        self.pay(order)
         self.assertEqual(self.act(order, "approve").status_code, 200)
         self.assertIn(Order.objects.get(pk=order["id"]).status,
                       (Order.Status.APPROVED_QUEUED, Order.Status.PRINTING,

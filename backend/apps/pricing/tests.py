@@ -59,7 +59,7 @@ class PricingSettingsEndpointTests(TestCase):
         anon = APIClient()
         response = anon.put("/api/pricing/settings/",
                             {"duplex_discount_factor": 0.8}, format="json")
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.status_code, 401)
 
         client_api = APIClient()
         client_api.force_authenticate(make_client_user())

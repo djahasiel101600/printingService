@@ -26,6 +26,9 @@ class ActivityLog(models.Model):
     object_id = models.PositiveIntegerField(null=True, blank=True)
     object_repr = models.CharField(max_length=255)  # snapshot (tracking id, email…)
     detail = models.TextField(blank=True)
+    changes = models.JSONField(default=dict, blank=True)
+    outcome = models.CharField(max_length=16, default="success")
+    request_id = models.CharField(max_length=64, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:

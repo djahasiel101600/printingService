@@ -174,22 +174,20 @@ class AutoColorPrintingTests(AdminReviewTestCase):
         )
         self.assertTrue(all(job.print_settings_snapshot["reverseOrder"] for job in jobs))
 
-    def test_job_limit_falls_back_to_all_color_and_updates_the_quote(self):
+    def test_job_limit_records_a_failed_job_without_repricing(self):
         order = self.make_auto_order(copies=13)
-        self.assertEqual(order["subtotal"], 13 * (300 + 600))
+        original_subtotal = order["subtotal"]
 
         jobs, client = self.submit_jobs(order)
 
         self.assertEqual(len(jobs), 1)
-        self.assertEqual(client.create_job.call_count, 1)
-        self.assertEqual(jobs[0].print_settings_snapshot["colorMode"], "color")
-        self.assertEqual(jobs[0].print_settings_snapshot["copies"], 13)
+        self.assertEqual(client.create_job.call_count, 0)
+        self.assertEqual(jobs[0].status, PrintJob.JobStatus.FAILED)
+        self.assertEqual(jobs[0].last_error_code, "job_limit_exceeded")
         saved_file = Order.objects.get(pk=order["id"]).files.get()
-        self.assertEqual(saved_file.color_page_overrides, {"1": "color", "2": "color"})
+        self.assertEqual(saved_file.color_page_overrides, {})
         saved_order = Order.objects.get(pk=order["id"])
-        self.assertEqual(saved_order.subtotal, 13 * 2 * 600)
-        self.assertEqual(len(saved_order.quote_breakdown), 1)
-        self.assertEqual(saved_order.quote_breakdown[0]["color_mode"], "color")
+        self.assertEqual(saved_order.subtotal, original_subtotal)
 
     def test_approval_waits_for_every_segment_and_exposes_run_metadata(self):
         order = self.make_auto_order()

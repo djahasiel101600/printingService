@@ -11,12 +11,14 @@ Action payloads:
 """
 from __future__ import annotations
 
+import hashlib
 import io
 
-from django.core.files.base import ContentFile
 from PIL import Image
 from pypdf import PdfReader, PdfWriter, Transformation
 from pypdf.generic import RectangleObject
+
+from .storage import delete_storage_names_after_commit, replace_generated_field
 
 # Paper dimensions in PDF points (72 dpi units)
 PAPER_DIMENSIONS: dict[str, tuple[float, float]] = {
@@ -183,16 +185,24 @@ def apply_edit(order_file, action: str, params: dict | None = None) -> None:
         new_content = edit_image(content, action, params)
         new_name = _edited_name(order_file.file_name, "jpg")
 
-    order_file.edited_file.save(new_name, ContentFile(new_content), save=False)
     order_file.page_count = count_pages(order_file.file_type, new_content)
     # A customer edit changes the document, so any admin page selection made
     # against the previous revision no longer lines up.
     order_file.page_selection = []
+    old_final = order_file.final_file.name or None
     order_file.final_file = None
+    order_file.checksum = hashlib.sha256(new_content).hexdigest()
+    order_file.processing_status = "ready"
+    order_file.processing_error_code = ""
     actions = list(order_file.edit_actions or [])
     actions.append({"action": action, **params})
     order_file.edit_actions = actions
-    order_file.save()
+    replace_generated_field(
+        order_file, "edited_file", new_content, new_name, "edited",
+        update_fields=["edited_file", "page_count", "page_selection", "final_file",
+                      "checksum", "processing_status", "processing_error_code", "edit_actions"],
+    )
+    delete_storage_names_after_commit([old_final])
 
 
 def select_pages(order_file, pages: list[int] | None) -> list[int]:
@@ -243,6 +253,24 @@ def select_pages(order_file, pages: list[int] | None) -> list[int]:
     order_file.save(update_fields=["page_selection", "page_count"])
     rebuild_print_file(order_file)
     return order_file.page_selection
+
+
+def set_page_selection(order_file, pages: list[int] | None) -> list[int]:
+    """Persist a selection without rendering or rebuilding print artifacts."""
+    if order_file.processing_status != "ready":
+        raise FileEditError("Wait for file processing to finish before selecting pages.")
+    if order_file.file_type == "image":
+        order_file.page_selection = []
+        order_file.save(update_fields=["page_selection"])
+        return []
+    order_file.page_count = max(1, order_file.page_count)
+    wanted = sorted({int(page) for page in (pages or [])})
+    wanted = [page for page in wanted if 1 <= page <= order_file.page_count]
+    if wanted == list(range(1, order_file.page_count + 1)):
+        wanted = []
+    order_file.page_selection = wanted
+    order_file.save(update_fields=["page_selection"])
+    return wanted
 
 
 def _edited_name(original: str, extension: str) -> str:

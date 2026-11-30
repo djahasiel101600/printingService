@@ -338,9 +338,13 @@ class CatalogueOrderTests(TestCase):
                 self.assertEqual(saved.status, Order.Status.PENDING_REVIEW)
                 self.assertEqual(saved.print_jobs.count(), 0)
                 self.assertEqual(saved.history.count(), history_count)
-                self.assertFalse(saved.files.first().final_file)
+                self.assertTrue(saved.files.first().final_file)
+                self.assertFalse(saved.files.first().replaced_by_admin)
                 self.assertFalse(ActivityLog.objects.filter(
-                    action="order.approve", object_id=order["id"],
+                    action="order.approve", object_id=order["id"], outcome="success",
+                ).exists())
+                self.assertTrue(ActivityLog.objects.filter(
+                    action="order.approve", object_id=order["id"], outcome="failure",
                 ).exists())
 
     def test_automatic_final_file_without_staff_replacement_is_still_blocked(self):
@@ -385,8 +389,9 @@ class CatalogueOrderTests(TestCase):
         )
         self.assertEqual(reupload.status_code, 200, reupload.content)
         live = OrderFile.objects.get(order_id=order["id"])
+        self.assertEqual(live.processing_status, "ready")
         self.assertFalse(live.replaced_by_admin)
-        self.assertFalse(live.final_file)
+        self.assertTrue(live.final_file)
         resubmit = self.guest.post(
             f"/api/orders/{order['id']}/resubmit/", {"tracking_id": order["tracking_id"]},
             format="json",

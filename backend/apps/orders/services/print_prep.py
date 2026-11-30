@@ -21,10 +21,10 @@ never compound scaling errors.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
 
-from django.core.files.base import ContentFile
 from PIL import Image
 from pypdf import PdfReader, PdfWriter, Transformation
 from pypdf.generic import RectangleObject
@@ -32,6 +32,7 @@ from pypdf.generic import RectangleObject
 from . import document_render
 from .document_preview import PreviewError
 from .file_edits import PAPER_DIMENSIONS, RENDER_DPI, FileEditError, count_pages
+from .storage import replace_generated_field
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +45,10 @@ POINTS_PER_INCH = 72.0
 
 PREP_ACTION = "prepare"
 RENDER_ACTION = "render"
+
+
+class PrintPreparationError(Exception):
+    """A file cannot be safely prepared for the printer."""
 
 
 def paper_size_points(media_size: str) -> tuple[float, float]:
@@ -168,15 +173,6 @@ def fit_image(
     canvas.save(buffer, format="JPEG", quality=92)
     return buffer.getvalue()
 
-    """Human description used in API responses and audit entries."""
-    paper_w, paper_h = paper_size_points(media_size)
-    area_w, area_h, _ = print_area_points(media_size, borderless)
-    sheet = f"{to_millimetres(paper_w)}×{to_millimetres(paper_h)} mm sheet"
-    area = f"{to_millimetres(area_w)}×{to_millimetres(area_h)} mm printable area"
-    if borderless:
-        return f"Borderless: {sheet.split(' sheet')[0]} mm, {area}"
-    return f"{sheet}, {area} ({PRINTABLE_MARGIN_MM:g} mm margins)"
-
 
 # ------------------------------------------------------------ orchestration
 def _last_action(order_file, action: str) -> dict | None:
@@ -216,7 +212,54 @@ def _source_signature(order_file) -> str:
         1 for entry in (order_file.edit_actions or [])
         if entry.get("action") not in (PREP_ACTION, RENDER_ACTION)
     )
-    return f"{field.name}|{field.size}|{customer_edits}|{order_file.current_version}"
+    return f"{field.name}|{field.size}|{order_file.checksum}|{customer_edits}|{order_file.current_version}"
+
+
+def preparation_fingerprint(order_file) -> dict:
+    return {
+        "action": PREP_ACTION,
+        **_prep_params(order_file),
+        "source": _source_signature(order_file),
+    }
+
+
+def prepared_artifact_is_current(order_file) -> bool:
+    return bool(order_file.final_file) and _last_action(order_file, PREP_ACTION) == preparation_fingerprint(order_file)
+
+
+def build_prepared_content(file_type: str, content: bytes, file_name: str,
+                           params: dict) -> tuple[str, bytes]:
+    """Pure fit/page-selection operation used by synchronous and queued workers."""
+    if file_type == "image":
+        prepared = fit_image(
+            content, params["media_size"],
+            orientation=params["orientation"], borderless=params["borderless"],
+        )
+        extension = "jpg"
+    else:
+        prepared = fit_pdf(content, params["media_size"], params["borderless"])
+        if params["pages"]:
+            prepared = select_pdf_pages(prepared, params["pages"])
+        extension = "pdf"
+    return _prepared_name(file_name, extension), prepared
+
+
+def build_prepared_artifact(order_file, source_content: bytes | None = None,
+                            rendered_content: bytes | None = None) -> tuple[str, bytes, dict] | None:
+    """Build final bytes without mutating storage or the database."""
+    if order_file.file_type == "document" and not order_file.edited_file and rendered_content is None:
+        return None
+    params = _prep_params(order_file)
+    content = rendered_content or source_content
+    if content is None:
+        source = order_file.edited_file or order_file.file
+        source.open("rb")
+        try:
+            content = source.read()
+        finally:
+            source.close()
+    name, prepared = build_prepared_content(order_file.file_type, content, order_file.file_name, params)
+    return name, prepared, preparation_fingerprint(order_file)
 
 
 def rebuild_print_file(order_file) -> bool:
@@ -229,40 +272,15 @@ def rebuild_print_file(order_file) -> bool:
     if order_file.file_type == "document" and not order_file.edited_file:
         return False
 
-    params = _prep_params(order_file)
-    fingerprint = {
-        "action": PREP_ACTION,
-        **params,
-        "source": _source_signature(order_file),
-    }
-    if order_file.final_file and _last_action(order_file, PREP_ACTION) == fingerprint:
-        return True
-
-    source = order_file.edited_file or order_file.file
-    source.open("rb")
-    try:
-        content = source.read()
-    finally:
-        source.close()
-
-    if order_file.file_type == "image":
-        prepared = fit_image(
-            content, params["media_size"],
-            orientation=params["orientation"], borderless=params["borderless"],
-        )
-        extension = "jpg"
-    else:
-        prepared = fit_pdf(content, params["media_size"], params["borderless"])
-        if params["pages"]:
-            prepared = select_pdf_pages(prepared, params["pages"])
-        extension = "pdf"
-
-    name = _prepared_name(order_file.file_name, extension)
-    if order_file.final_file:
-        order_file.final_file.delete(save=False)
-    order_file.final_file.save(name, ContentFile(prepared), save=False)
+    artifact = build_prepared_artifact(order_file)
+    if artifact is None:
+        return False
+    name, prepared, fingerprint = artifact
     _record_action(order_file, fingerprint)
-    order_file.save(update_fields=["final_file", "edit_actions"])
+    replace_generated_field(
+        order_file, "final_file", prepared, name, "final",
+        update_fields=["final_file", "edit_actions"],
+    )
     return True
 
 
@@ -281,18 +299,22 @@ def render_document(order_file) -> int:
     except (PreviewError, document_render.DocumentRenderError) as exc:
         raise FileEditError(str(exc)) from exc
 
-    if order_file.edited_file:
-        order_file.edited_file.delete(save=False)
-    order_file.edited_file.save(_prepared_name(order_file.file_name, "pdf"),
-                                ContentFile(rendered), save=False)
     order_file.page_count = count_pages("pdf", rendered)
     # Pagination changed under the admin's feet, so the old selection is void.
     order_file.page_selection = []
     order_file.rendered_by_admin = True
+    order_file.checksum = hashlib.sha256(rendered).hexdigest()
+    order_file.processing_status = "ready"
+    order_file.processing_error_code = ""
     _record_action(order_file, {
         "action": RENDER_ACTION, "media_size": params["media_size"], "pages": order_file.page_count,
     })
-    order_file.save()
+    name = _prepared_name(order_file.file_name, "pdf")
+    replace_generated_field(
+        order_file, "edited_file", rendered, name, "edited",
+        update_fields=["edited_file", "page_count", "page_selection", "rendered_by_admin",
+                      "edit_actions", "checksum", "processing_status", "processing_error_code"],
+    )
     rebuild_print_file(order_file)
     return order_file.page_count
 
@@ -305,18 +327,31 @@ def prepare_order_for_print(order, order_files=None) -> list:
     printable area" rule holds no matter which code path releases a job.
     """
     files = list(order.files.all()) if order_files is None else list(order_files)
+    if order.deleted_at is not None or order.processing_status != "ready":
+        raise PrintPreparationError("Order file processing has not completed successfully.")
     prepared = []
     for order_file in files:
         try:
-            if rebuild_print_file(order_file):
-                prepared.append(order_file)
-        except Exception as exc:  # noqa: BLE001 - preparation is best-effort
-            # Never block a release on this: log it, and let the job go out
-            # with the best artefact available.
+            if order_file.processing_status != "ready":
+                raise PrintPreparationError(
+                    "File processing has not completed successfully."
+                )
+            if not rebuild_print_file(order_file):
+                raise PrintPreparationError(
+                    "This document must be rendered or replaced with a printable file."
+                )
+            prepared.append(order_file)
+        except Exception as exc:
+            order_file.processing_status = "failed"
+            order_file.processing_error_code = "print_preparation_failed"
+            order_file.save(update_fields=["processing_status", "processing_error_code"])
             log.warning(
                 "Could not prepare '%s' of order %s for printing: %s",
-                order_file.file_name, order.tracking_id, exc,
+                order_file.file_name, order.tracking_id, exc, exc_info=True,
             )
+            raise PrintPreparationError(
+                f"'{order_file.file_name}' could not be prepared safely for printing."
+            ) from exc
     return prepared
 
 

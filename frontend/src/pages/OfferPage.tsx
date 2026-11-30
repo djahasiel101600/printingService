@@ -1,0 +1,82 @@
+import { useEffect, useRef } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowRight, Sparkles } from "lucide-react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+
+import { AsyncBoundary } from "@/components/AsyncBoundary";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { captureAttribution } from "@/lib/attribution";
+import { fetchAllCatalogueProducts } from "@/lib/catalogue";
+import { fetchPromotion, recordPromotionView } from "@/lib/promotions";
+import { formatPeso } from "@/lib/utils";
+
+export default function OfferPage() {
+  const { slug = "" } = useParams();
+  const [searchParams] = useSearchParams();
+  const recordedFor = useRef<string | null>(null);
+  const promotionQuery = useQuery({
+    queryKey: ["promotion", slug],
+    queryFn: () => fetchPromotion(slug),
+    retry: false,
+  });
+  const productId = promotionQuery.data?.free_product || promotionQuery.data?.eligible_product;
+  const productQuery = useQuery({
+    queryKey: ["offer-product", slug, productId],
+    queryFn: () => fetchAllCatalogueProducts(),
+    enabled: !!productId,
+    retry: false,
+  });
+  const product = (productQuery.data ?? []).find((item) => item.id === productId);
+
+  useEffect(() => {
+    if (!promotionQuery.data || recordedFor.current === slug) return;
+    const attribution = captureAttribution(searchParams);
+    recordedFor.current = slug;
+    void recordPromotionView(slug, attribution.signup_utm).catch(() => undefined);
+  }, [promotionQuery.data, searchParams, slug]);
+
+  const promotion = promotionQuery.data;
+  const orderParams = new URLSearchParams({ mode: "catalogue" });
+  if (product) orderParams.set("product", String(product.id));
+  orderParams.set("promotion", slug);
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-6">
+      <AsyncBoundary isLoading={promotionQuery.isLoading} error={promotionQuery.error} onRetry={() => promotionQuery.refetch()}>
+        {promotion && (
+          <Card className="overflow-hidden border-primary/40 shadow-lg">
+            <div className="bg-primary px-6 py-10 text-primary-foreground sm:px-10">
+              <p className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide"><Sparkles className="h-4 w-4" aria-hidden="true" /> Limited-time offer</p>
+              <h1 className="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">{promotion.landing_title || promotion.name}</h1>
+              <p className="mt-4 max-w-2xl whitespace-pre-line text-primary-foreground/90">{promotion.landing_message || promotion.description}</p>
+              {promotion.ends_at && <p className="mt-4 text-sm font-medium">Ends {new Date(promotion.ends_at).toLocaleString("en-PH")}</p>}
+            </div>
+            <CardContent className="space-y-6 p-6 sm:p-10">
+              {!promotion.is_live && <p className="rounded-md bg-muted p-3 text-sm font-medium">This offer is no longer active.</p>}
+              {product && (
+                <div className="flex flex-col gap-5 rounded-xl border sm:flex-row sm:items-center">
+                  {product.cover_image_url && <img src={product.cover_image_url} alt={`${product.name} cover photo`} className="h-44 w-full rounded-t-xl object-cover sm:h-32 sm:w-40 sm:rounded-l-xl sm:rounded-tr-none" />}
+                  <div className="flex-1 p-5 sm:p-0 sm:pr-5">
+                    <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Featured product</p>
+                    <h2 className="mt-1 text-xl font-semibold">{product.name}</h2>
+                    <p className="mt-1 text-sm text-muted-foreground">Regular price {formatPeso(product.price_peso)} per {product.unit_label}</p>
+                  </div>
+                </div>
+              )}
+              {promotion.terms_text && <div className="text-sm text-muted-foreground"><h2 className="font-semibold text-foreground">Offer details</h2><p className="mt-2 whitespace-pre-line">{promotion.terms_text}</p></div>}
+              {promotion.is_live ? (
+                <Button asChild size="lg" className="w-full">
+                  <Link to={`/order?${orderParams.toString()}`}>{promotion.cta_label || "Claim this offer"} <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" /></Link>
+                </Button>
+              ) : (
+                <Button size="lg" className="w-full" disabled>Offer unavailable</Button>
+              )}
+              {promotion.requires_email_verified && <p className="text-center text-xs text-muted-foreground">A verified account email is required to use this offer.</p>}
+            </CardContent>
+          </Card>
+        )}
+      </AsyncBoundary>
+    </div>
+  );
+}

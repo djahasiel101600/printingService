@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   CalendarRange,
@@ -34,7 +34,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { api, apiErrorMessage } from "@/lib/api";
-import type { SalesDailyPoint, SalesDashboard } from "@/lib/types";
+import type { Paginated, SalesDailyPoint, SalesDashboard, SalesEntry } from "@/lib/types";
 import { cn, formatDateTime, formatPeso } from "@/lib/utils";
 
 /** Raw payment-method key (snapshotted on the ledger) -> the words a human reads. */
@@ -97,6 +97,7 @@ function StatCard({
 export default function AdminSalesPage() {
   const [from, setFrom] = useState(() => isoDate(new Date(Date.now() - 29 * DAY_MS)));
   const [to, setTo] = useState(() => isoDate(new Date()));
+  const [page, setPage] = useState(1);
   const [error, setError] = useState("");
 
   const { data, isLoading, isFetching, isError, refetch } = useQuery({
@@ -111,6 +112,27 @@ export default function AdminSalesPage() {
     retry: false,
   });
 
+  const {
+    data: ledger,
+    isLoading: ledgerLoading,
+    isFetching: ledgerFetching,
+    isError: ledgerError,
+    refetch: refetchLedger,
+  } = useQuery({
+    queryKey: ["sales-entries", from, to, page],
+    queryFn: async () =>
+      (
+        await api.get<Paginated<SalesEntry>>("/admin/sales/entries/", {
+          params: { from, to, page, page_size: 25 },
+        })
+      ).data,
+    enabled: Boolean(from && to) && !error,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+
+  const ledgerEntries = ledger?.results ?? [];
+
   // Peak magnitude drives the bar heights so the chart always fills its
   // track. abs() keeps it sign-safe: a window that is net-refunded (peak < 0)
   // still scales its bars by their largest magnitude.
@@ -124,6 +146,7 @@ export default function AdminSalesPage() {
     const end = new Date();
     setTo(isoDate(end));
     setFrom(isoDate(new Date(end.getTime() - (days - 1) * DAY_MS)));
+    setPage(1);
   }
 
   function validateDates(nextFrom: string, nextTo: string) {
@@ -170,6 +193,7 @@ export default function AdminSalesPage() {
               onChange={(e) => {
                 setFrom(e.target.value);
                 validateDates(e.target.value, to);
+                setPage(1);
               }}
               className="w-40"
             />
@@ -186,6 +210,7 @@ export default function AdminSalesPage() {
               onChange={(e) => {
                 setTo(e.target.value);
                 validateDates(from, e.target.value);
+                setPage(1);
               }}
               className="w-40"
             />
@@ -209,11 +234,14 @@ export default function AdminSalesPage() {
               size="icon"
               className="h-9 w-9"
               aria-label="Refresh"
-              disabled={isFetching}
-              onClick={() => refetch()}
+              disabled={isFetching || ledgerFetching}
+              onClick={() => {
+                void refetch();
+                void refetchLedger();
+              }}
             >
               <RefreshCw
-                className={cn("h-4 w-4", isFetching && "animate-spin")}
+                className={cn("h-4 w-4", (isFetching || ledgerFetching) && "animate-spin")}
                 aria-hidden="true"
               />
             </Button>
@@ -366,16 +394,22 @@ export default function AdminSalesPage() {
             </CardContent>
           </Card>
 
-          {/* Latest ledger rows — the audit trail behind the totals. */}
+          {/* Paginated ledger — the audit trail behind the totals. */}
           <Card>
             <CardHeader>
-              <CardTitle>Recent activity</CardTitle>
+              <CardTitle>Sales ledger</CardTitle>
               <CardDescription>
-                The latest ledger entries in this window.
+                All recorded payments and refunds in this window.
               </CardDescription>
             </CardHeader>
             <CardContent className="px-0">
-              {data.recent.length === 0 ? (
+              {ledgerLoading ? (
+                <p className="px-6 py-8 text-sm text-muted-foreground">Loading ledger…</p>
+              ) : ledgerError ? (
+                <p role="alert" className="px-6 py-8 text-sm text-destructive">
+                  Could not load the sales ledger. Try refreshing.
+                </p>
+              ) : ledgerEntries.length === 0 ? (
                 <p className="px-6 text-sm text-muted-foreground">
                   Nothing recorded yet.
                 </p>
@@ -391,7 +425,7 @@ export default function AdminSalesPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {data.recent.map((entry) => {
+                    {ledgerEntries.map((entry) => {
                       const isRefund = entry.kind === "refund";
                       return (
                         <TableRow key={entry.id}>
@@ -429,6 +463,32 @@ export default function AdminSalesPage() {
                   </TableBody>
                 </Table>
               )}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t px-6 py-3">
+                <p className="text-xs text-muted-foreground">
+                  {ledger?.count ?? 0} ledger entr{(ledger?.count ?? 0) === 1 ? "y" : "ies"}
+                </p>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!ledger?.previous || ledgerFetching}
+                    onClick={() => setPage((current) => Math.max(1, current - 1))}
+                  >
+                    Previous
+                  </Button>
+                  <span className="text-xs text-muted-foreground">
+                    Page {page} of {Math.max(1, Math.ceil((ledger?.count ?? 0) / 25))}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!ledger?.next || ledgerFetching}
+                    onClick={() => setPage((current) => current + 1)}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
             </CardContent>
           </Card>
         </>

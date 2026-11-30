@@ -1,13 +1,7 @@
-"""DELETE /api/admin/orders/{pk}/ — the missing D of admin CRUD.
+"""DELETE /api/admin/orders/{pk}/ — soft deletion with financial guards.
 
-The admin side could already create, read and update customer orders
-(create-for-customer, list/detail views, notes/spec/page edits, status
-actions) but never remove one — junk and test orders had nowhere to go.
-Deletion is irreversible, so it follows the money-action rules of
-``AdminOrderActionView``: shop-admin only (approvers only work the
-queue), paid payments refunded first (like cancel/reject), and refused
-while an Epson job is still in flight so the printer never prints an
-order with no record left behind.
+Paid orders are refunded first, unresolved refunds block ordinary deletion,
+and payment, ledger, file, and history evidence is retained after deletion.
 """
 import io
 import json
@@ -18,8 +12,8 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from pypdf import PdfWriter
 
-from apps.orders.models import Order, OrderFile, OrderFileVersion, OrderStatusHistory
-from apps.payments.models import Payment
+from apps.orders.models import Order, OrderFile, OrderStatusHistory
+from apps.payments.models import Payment, Refund, SalesEntry
 from apps.printing.models import PrintJob
 from apps.pricing.models import PriceRule
 
@@ -39,7 +33,7 @@ def make_pdf(pages: int = 3) -> bytes:
 
 
 class AdminOrderDeleteTests(TestCase):
-    """Permissions, guards and full cleanup for admin order deletion."""
+    """Permissions, guards and evidence retention for admin order deletion."""
 
     def setUp(self):
         from django.contrib.auth import get_user_model
@@ -84,42 +78,90 @@ class AdminOrderDeleteTests(TestCase):
         return response.json()["order"]
 
     def pay(self, order: dict) -> None:
-        checkout = self.api.post("/api/payments/checkout/", {
+        verified = self.guest_api.post("/api/orders/track/", {
+            "tracking_id": order["tracking_id"], "contact": "ana@example.com",
+        }, format="json")
+        self.assertEqual(verified.status_code, 200, verified.content)
+        checkout = self.guest_api.post("/api/payments/checkout/", {
             "order_id": order["id"], "method": "qrph",
             "payment_type": "full"}, format="json")
         self.assertIn(checkout.status_code, (200, 201), checkout.content)
-        self.api.post("/api/payments/webhook/simulate/",
-                      {"payment_id": checkout.json()["payment_id"]}, format="json")
+        simulated = self.api.post("/api/payments/webhook/simulate/",
+                                  {"payment_id": checkout.json()["payment_id"]}, format="json")
+        self.assertEqual(simulated.status_code, 200, simulated.content)
 
-    def delete(self, order: dict, client=None):
-        return (client or self.api).delete(f"/api/admin/orders/{order['id']}/")
+    def delete(self, order: dict, client=None, **extra):
+        return (client or self.api).delete(
+            f"/api/admin/orders/{order['id']}/",
+            {"reason": "Removed at shop counter", **extra},
+            format="json",
+        )
 
     # -- tests ----------------------------------------------------------
 
-    def test_admin_delete_removes_order_files_payments_and_history(self):
+    def test_admin_delete_soft_deletes_and_retains_evidence(self):
         order = self.submit()
-        self.pay(order)
         stored_name = OrderFile.objects.get().file.name
         self.assertTrue(default_storage.exists(stored_name))
 
         response = self.delete(order)
         self.assertEqual(response.status_code, 204, response.content)
+        deleted = Order.all_objects.get(pk=order["id"])
+        self.assertIsNotNone(deleted.deleted_at)
+        self.assertEqual(deleted.deletion_reason, "Removed at shop counter")
         self.assertFalse(Order.objects.filter(pk=order["id"]).exists())
-        self.assertFalse(OrderFile.objects.exists())
-        self.assertFalse(OrderFileVersion.objects.exists())
-        self.assertFalse(Payment.objects.exists())
-        self.assertFalse(OrderStatusHistory.objects.exists())
-        # The bytes go too — Django never deletes files with rows.
-        self.assertFalse(default_storage.exists(stored_name))
+        self.assertTrue(OrderFile.objects.filter(order_id=order["id"]).exists())
+        self.assertTrue(OrderStatusHistory.objects.filter(order_id=order["id"]).exists())
+        self.assertTrue(default_storage.exists(stored_name))
 
-    def test_paid_orders_are_refunded_before_the_rows_disappear(self):
+    def test_delete_requires_a_reason(self):
+        order = self.submit()
+        response = self.api.delete(f"/api/admin/orders/{order['id']}/", {}, format="json")
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertTrue(Order.objects.filter(pk=order["id"]).exists())
+
+    def test_paid_order_waits_for_refund_then_soft_deletes(self):
+        from apps.payments.refunds import process_refund_now
+
         order = self.submit()
         self.pay(order)
-        with patch("apps.payments.services.refund_order") as refund:
-            response = self.delete(order)
-        self.assertEqual(response.status_code, 204, response.content)
-        refund.assert_called_once()
-        self.assertEqual(refund.call_args.kwargs["reason"], "deleted_by_shop")
+        payment = Payment.objects.get(order_id=order["id"])
+
+        blocked = self.delete(order)
+        self.assertEqual(blocked.status_code, 409, blocked.content)
+        self.assertEqual(blocked.json()["code"], "refund_unresolved")
+        self.assertTrue(Order.objects.filter(pk=order["id"]).exists())
+        refund = Refund.objects.get(payment=payment)
+        process_refund_now(refund.pk)
+
+        allowed = self.delete(order)
+        self.assertEqual(allowed.status_code, 204, allowed.content)
+        deleted = Order.all_objects.get(pk=order["id"])
+        self.assertIsNotNone(deleted.deleted_at)
+        payment.refresh_from_db()
+        refund.refresh_from_db()
+        self.assertEqual(payment.status, Payment.Status.REFUNDED)
+        self.assertEqual(refund.status, Refund.Status.SUCCEEDED)
+        self.assertEqual(SalesEntry.objects.filter(payment=payment).count(), 2)
+
+    def test_pending_refund_blocks_unless_admin_overrides(self):
+        order = self.submit()
+        self.pay(order)
+        payment = Payment.objects.get(order_id=order["id"])
+        refund = Refund.objects.create(
+            payment=payment, amount=payment.amount, idempotency_key="refund:pending-delete",
+            status=Refund.Status.PROCESSING,
+        )
+        blocked = self.delete(order)
+        self.assertEqual(blocked.status_code, 409, blocked.content)
+        self.assertTrue(Order.objects.filter(pk=order["id"]).exists())
+
+        allowed = self.delete(order, override_reason="Customer accepted manual settlement")
+        self.assertEqual(allowed.status_code, 204, allowed.content)
+        deleted = Order.all_objects.get(pk=order["id"])
+        self.assertIsNotNone(deleted.deleted_at)
+        refund.refresh_from_db()
+        self.assertEqual(refund.status, Refund.Status.PROCESSING)
 
     def test_approver_cannot_delete(self):
         """Approvers work the queue; deleting money records is owner-only."""

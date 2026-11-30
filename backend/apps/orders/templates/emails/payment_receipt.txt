@@ -1,0 +1,21 @@
+Hi {{ client_name }},
+
+We received your payment. Here is your receipt.
+
+PAYMENT RECEIPT
+Order: {{ tracking_id }}
+Amount paid: PHP {{ amount }}
+Payment method: {{ payment_method }}
+{% if gateway_reference %}Payment reference: {{ gateway_reference }}
+{% endif %}{% if paid_at %}Recorded: {{ paid_at }}
+{% endif %}Total paid: PHP {{ amount_paid_total }}
+Balance due: PHP {{ balance_due }}
+{% if refund_pending %}
+This payment arrived after the order was closed and is being refunded. We will
+send another update when the refund is complete.
+{% endif %}
+Track your order: {{ track_url }}
+
+Thank you for printing with us!
+
+— PrintEasy

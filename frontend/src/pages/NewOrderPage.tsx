@@ -53,7 +53,9 @@ import {
 } from "@/lib/constants";
 import QuoteBreakdown from "@/components/QuoteBreakdown";
 import CatalogueOrderFields from "@/components/CatalogueOrderFields";
+import PromotionOrderFields from "@/components/PromotionOrderFields";
 import { fetchAllCatalogueProducts } from "@/lib/catalogue";
+import { captureAttribution, getOrderAttribution } from "@/lib/attribution";
 import { quoteFilesFromEstimate } from "@/lib/quotes";
 import type {
   Capabilities,
@@ -68,7 +70,7 @@ import SpecFields, {
   ADVANCED_SPEC_KEYS,
   DEFAULT_SPEC,
 } from "@/components/SpecFields";
-import { cn, formatPeso } from "@/lib/utils";
+import { cn, formatPeso, formatQuantityUnit } from "@/lib/utils";
 
 export type GuestMethod = "email" | "phone" | "facebook";
 
@@ -271,6 +273,14 @@ export default function NewOrderPage({
   const [searchParams, setSearchParams] = useSearchParams();
   const isCatalogue = searchParams.get("mode") === "catalogue";
   const requestedCatalogueProductId = searchParams.get("product") ?? "";
+  const [promotionInput, setPromotionInput] = useState(searchParams.get("promotion") ?? "");
+  const [promotionCodeInput, setPromotionCodeInput] = useState(searchParams.get("code") ?? "");
+  const promotion = useDebounced(promotionInput.trim(), 350);
+  const promotionCode = useDebounced(promotionCodeInput.trim(), 350);
+  const searchString = searchParams.toString();
+  useEffect(() => {
+    captureAttribution(new URLSearchParams(searchString));
+  }, [searchString]);
   const [files, setFiles] = useState<File[]>([]);
   /** Orientation only affects picture files, so the control follows the uploads. */
   const hasImages = files.some((file) =>
@@ -394,18 +404,22 @@ export default function NewOrderPage({
   }, [estimate, spec, isCatalogue]);
 
   const quoteQuery = useQuery({
-    queryKey: ["new-order-quote", quoteInput],
+    queryKey: ["new-order-quote", quoteInput, promotion, promotionCode],
     enabled: !isCatalogue && quoteInput !== null && files.length > 0,
     queryFn: async () => {
       if (!quoteInput) return null;
       const specs = quoteFilesFromEstimate(quoteInput.spec, quoteInput.files);
-      const { data } = await api.post<Quote>("/orders/quote/", { files: specs });
+      const { data } = await api.post<Quote>("/orders/quote/", {
+        files: specs,
+        ...(promotion ? { promotion } : {}),
+        ...(promotionCode ? { promotion_code: promotionCode } : {}),
+      });
       return data;
     },
     retry: false,
   });
   const catalogueQuoteQuery = useQuery({
-    queryKey: ["catalogue-quote", catalogueProductId, catalogueQuantity],
+    queryKey: ["catalogue-quote", catalogueProductId, catalogueQuantity, promotion, promotionCode],
     enabled:
       isCatalogue &&
       selectedProduct !== undefined &&
@@ -415,6 +429,8 @@ export default function NewOrderPage({
         order_mode: "catalogue",
         product_id: Number(catalogueProductId),
         product_quantity: catalogueQuantityNumber,
+        ...(promotion ? { promotion } : {}),
+        ...(promotionCode ? { promotion_code: promotionCode } : {}),
       });
       return data;
     },
@@ -464,6 +480,11 @@ export default function NewOrderPage({
         );
       } else {
         formData.append("spec", JSON.stringify(spec));
+      }
+      if (promotion) formData.append("promotion", promotion);
+      if (promotionCode) formData.append("promotion_code", promotionCode);
+      for (const [key, value] of Object.entries(getOrderAttribution())) {
+        if (value) formData.append(key, value);
       }
       if (adminMode) {
         if (selectedCustomer) {
@@ -622,6 +643,14 @@ export default function NewOrderPage({
     } else if (files.length === 0) {
       next.files = "Add at least one file to print.";
     }
+    if (!adminMode && (promotion || promotionCode)) {
+      const activeQuoteError = isCatalogue ? catalogueQuoteQuery.error : quoteQuery.error;
+      if (!quote || activeQuoteError) {
+        next.quote = activeQuoteError
+          ? "Fix the promotion error before placing the order."
+          : "Wait for the promotion price update before placing the order.";
+      }
+    }
     if (needsGuestDetails) {
       if (!guestName.trim()) {
         next.name = adminMode
@@ -655,11 +684,13 @@ export default function NewOrderPage({
           ? "catalogue-product"
           : next.quantity
             ? "catalogue-quantity"
-            : next.name
-              ? "guest-name"
-              : next.value
-                ? "guest-value"
-                : "catalogue-product";
+            : next.quote
+              ? "promotion-code"
+              : next.name
+                ? "guest-name"
+                : next.value
+                  ? "guest-value"
+                  : "catalogue-product";
       document.getElementById(firstId)?.focus();
       return;
     }
@@ -708,6 +739,9 @@ export default function NewOrderPage({
     ...(needsGuestDetails
       ? [{ label: "Tell us how to reach you", done: contactDone }]
       : []),
+    ...(!adminMode && (promotion || promotionCode)
+      ? [{ label: "Apply the promotion", done: !!quote && !(isCatalogue ? catalogueQuoteQuery.isError : quoteQuery.isError) }]
+      : []),
   ];
   const readyToOrder = checklist.every((c) => c.done);
 
@@ -719,10 +753,11 @@ export default function NewOrderPage({
       ? user.first_name || user.email
       : guestName.trim() || "Not set yet";
 
+  const promotionSettled = promotionInput.trim() === promotion && promotionCodeInput.trim() === promotionCode;
   const estimating = !isCatalogue && estimateMutation.isPending;
-  const quotePending = isCatalogue
+  const quotePending = !promotionSettled || (isCatalogue
     ? catalogueQuoteQuery.isFetching
-    : estimating || quoteQuery.isFetching;
+    : estimating || quoteQuery.isFetching);
   const totalPages = isCatalogue ? 0 : (estimate?.total_pages ?? 0);
 
   return (
@@ -800,6 +835,18 @@ export default function NewOrderPage({
                   setErrors((prev) => ({ ...prev, quantity: undefined, quote: undefined }));
                 }}
                 onInstructionsChange={setCatalogueInstructions}
+              />
+            )}
+
+            {!adminMode && (
+              <PromotionOrderFields
+                promotion={promotionInput}
+                code={promotionCodeInput}
+                quote={quote ?? null}
+                quoteLoading={quotePending && (!!promotion || !!promotionCode)}
+                quoteError={isCatalogue ? catalogueQuoteQuery.error : quoteQuery.error}
+                onPromotionChange={setPromotionInput}
+                onCodeChange={setPromotionCodeInput}
               />
             )}
 
@@ -1300,7 +1347,7 @@ export default function NewOrderPage({
                     <dd className="text-right font-medium">
                       {isCatalogue
                         ? selectedProduct
-                          ? `${selectedProduct.name} · ${catalogueQuantity || "—"} ${selectedProduct.unit_label}s`
+                          ? `${selectedProduct.name} · ${formatQuantityUnit(Number(catalogueQuantity), selectedProduct.unit_label)}`
                           : "Not selected yet"
                         : `${colorModeLabel(spec.color_mode)} · ${paperTypeLabel(spec.media_type)}`}
                     </dd>
@@ -1343,7 +1390,7 @@ export default function NewOrderPage({
                       <p className="text-right text-xs text-muted-foreground">
                         {isCatalogue
                           ? selectedProduct
-                            ? `${catalogueQuantity || "—"} ${selectedProduct.unit_label}s × ${formatPeso(selectedProduct.price_peso)}`
+                            ? `${formatQuantityUnit(Number(catalogueQuantity), selectedProduct.unit_label)} × ${formatPeso(selectedProduct.price_peso)}`
                             : "Choose a service"
                           : <>
                               {totalPages} {plural(totalPages, "page", "pages")} ×{" "}
@@ -1354,6 +1401,12 @@ export default function NewOrderPage({
                             </>}
                       </p>
                     </div>
+                    {(quote.discount_total ?? 0) > 0 && (
+                      <div className="space-y-1 border-t pt-2 text-xs">
+                        <div className="flex justify-between gap-3"><span className="text-muted-foreground">Subtotal</span><span className="tabular-nums">{formatPeso(quote.gross_subtotal_peso ?? quote.subtotal_peso)}</span></div>
+                        <div className="flex justify-between gap-3 font-medium text-emerald-700 dark:text-emerald-400"><span>Promotion discount</span><span className="tabular-nums">−{formatPeso(quote.discount_total_peso ?? 0)}</span></div>
+                      </div>
+                    )}
                     <QuoteBreakdown lines={quote.lines} className="pt-1" />
                     {quote.min_partial_peso < quote.subtotal_peso && (
                       <p className="text-xs text-muted-foreground">
@@ -1407,7 +1460,7 @@ export default function NewOrderPage({
                   <Button
                     type="submit"
                     className="w-full"
-                    disabled={isSubmitting}
+                    disabled={isSubmitting || quotePending}
                   >
                     {isSubmitting && (
                       <Loader2
@@ -1421,7 +1474,9 @@ export default function NewOrderPage({
                         : "Submitting…"
                       : adminMode
                         ? "Create order"
-                        : "Place order"}
+                        : quote?.subtotal_peso === 0
+                          ? "Place free order"
+                          : "Place order"}
                   </Button>
                   {isSubmitting && uploadPct !== null && (
                     <div

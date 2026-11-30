@@ -13,6 +13,8 @@ export type OrderStatus =
   | "cancelled"
   | "completed";
 
+export type ProcessingStatus = "pending" | "processing" | "ready" | "failed";
+
 export type FileVariant = "original" | "edited" | "final";
 
 export type PageColorMode = "color" | "mono";
@@ -93,6 +95,8 @@ export interface OrderFile {
   /** Admin-prepared file (page selection / converted document). */
   final_file: string | null;
   has_final_file: boolean;
+  processing_status: ProcessingStatus;
+  processing_error_code: string;
   /** True when the shop swapped this upload for a print-ready version. */
   replaced_by_admin: boolean;
   /** True when the shop rendered this document into a printable PDF. */
@@ -228,6 +232,11 @@ export interface Order {
   product_quantity: number | null;
   status: OrderStatus;
   status_display: string;
+  processing_status: ProcessingStatus;
+  processing_error_code: string;
+  /** Staff-only diagnostics; absent from customer list responses. */
+  processing_attempts?: number;
+  processing_completed_at?: string | null;
   payment_type: string;
   payment_method: "" | "qrph" | "pickup" | "cash";
   client_name: string;
@@ -236,6 +245,11 @@ export interface Order {
   guest_contact_value: string;
   subtotal: number;
   subtotal_peso: number;
+  gross_subtotal?: number;
+  gross_subtotal_peso?: number;
+  discount_total?: number;
+  discount_total_peso?: number;
+  promotions?: OrderPromotionSnapshot[];
   quote_breakdown: QuoteLine[];
   min_partial_peso: number;
   amount_paid: number;
@@ -254,10 +268,70 @@ export interface Order {
   completed_at: string | null;
 }
 
+export interface OrderFileSummary {
+  id: number;
+  file_name: string;
+  file_type: "pdf" | "image" | "document";
+  page_count: number;
+  processing_status: ProcessingStatus;
+  processing_error_code: string;
+  has_final_file: boolean;
+  replaced_by_admin: boolean;
+  rendered_by_admin: boolean;
+  current_version: number;
+  selected_page_count: number;
+  page_selection_active: boolean;
+  print_ready: boolean;
+}
+
+export interface CustomerOrderListItem {
+  id: number;
+  tracking_id: string;
+  status: OrderStatus;
+  status_display: string;
+  order_mode: OrderMode;
+  payment_type: string;
+  payment_method: "" | "qrph" | "pickup" | "cash";
+  client_name: string;
+  subtotal: number;
+  subtotal_peso: number;
+  gross_subtotal?: number;
+  gross_subtotal_peso?: number;
+  discount_total?: number;
+  discount_total_peso?: number;
+  amount_paid: number;
+  amount_paid_peso: number;
+  balance_due: number;
+  balance_due_peso: number;
+  product_name_snapshot: string | null;
+  processing_status: ProcessingStatus;
+  processing_error_code: string;
+  file_count: number;
+  created_at: string;
+  approved_at: string | null;
+  completed_at: string | null;
+}
+
+export interface AdminOrderListItem extends Omit<CustomerOrderListItem, "file_count"> {
+  guest_name: string;
+  guest_contact_method: string;
+  quote_breakdown: QuoteLine[];
+  revision_note: string;
+  reprint_count: number;
+  catalogue_product: number | null;
+  product_unit_price_snapshot: number | null;
+  product_unit_label_snapshot: string | null;
+  product_instructions_snapshot: string | null;
+  product_min_quantity_snapshot: number | null;
+  product_max_quantity_snapshot: number | null;
+  product_quantity: number | null;
+  files: OrderFileSummary[];
+}
+
 export interface QuoteLine {
   label: string;
   /** Optional for historical custom quote snapshots saved before catalogue mode. */
-  kind?: "custom" | "catalogue";
+  kind?: "custom" | "catalogue" | "promotion";
   color_mode: PageColorMode | null;
   pages: number | null;
   copies: number | null;
@@ -273,9 +347,98 @@ export interface QuoteLine {
 
 export interface Quote {
   lines: QuoteLine[];
+  gross_subtotal?: number;
+  gross_subtotal_peso?: number;
+  discount_total?: number;
+  discount_total_peso?: number;
+  applied_promotions?: AppliedPromotion[];
   subtotal: number;
   subtotal_peso: number;
   min_partial_peso: number;
+}
+
+export interface AppliedPromotion {
+  id: number;
+  slug?: string;
+  name: string;
+  benefit_type?: string;
+  discount_amount: number;
+  discount_peso: number;
+  code?: string;
+}
+
+export interface OrderPromotionSnapshot {
+  id: number;
+  promotion: number;
+  name_snapshot: string;
+  benefit_type_snapshot: string;
+  value_snapshot: number;
+  discount_amount: number;
+  snapshot: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface Promotion {
+  id: number;
+  name: string;
+  slug: string;
+  description: string;
+  benefit_type: "percentage" | "fixed_amount" | "free_product";
+  value: number;
+  free_product: number | null;
+  free_quantity: number;
+  eligible_product: number | null;
+  eligible_category: string;
+  min_spend: number;
+  min_quantity: number;
+  starts_at: string | null;
+  ends_at: string | null;
+  requires_code: boolean;
+  requires_email_verified: boolean;
+  is_featured: boolean;
+  landing_title: string;
+  landing_message: string;
+  banner_text: string;
+  terms_text: string;
+  cta_label: string;
+  is_live: boolean;
+  remaining?: number | null;
+}
+
+export interface PromotionCode {
+  id: number;
+  promotion: number;
+  code: string;
+  is_active: boolean;
+  max_redemptions: number | null;
+  redemption_count: number;
+  created_at: string;
+}
+
+export interface AdminPromotion extends Promotion {
+  status: "draft" | "active" | "paused" | "ended";
+  total_redemption_limit: number | null;
+  per_customer_limit: number;
+  budget_amount: number | null;
+  redemption_count: number;
+  budget_used: number;
+  remaining_budget: number | null;
+  codes: PromotionCode[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PromotionRedemption {
+  id: number;
+  promotion: number;
+  order: number;
+  order_tracking_id: string;
+  customer_email: string;
+  status: "reserved" | "redeemed" | "released";
+  discount_amount: number;
+  reserved_at: string;
+  redeemed_at: string | null;
+  released_at: string | null;
 }
 
 export interface Capabilities {
@@ -306,6 +469,10 @@ export interface CurrentUser {
   is_approver: boolean;
   /** Admins *and* approvers — everyone who may review/print orders. */
   can_review_orders: boolean;
+  email_verified: boolean;
+  marketing_opt_in: boolean;
+  signup_source: string;
+  signup_campaign: string;
 }
 
 /** One shop-side account as the owner sees it in user management. */

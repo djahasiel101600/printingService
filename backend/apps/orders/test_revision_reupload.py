@@ -16,6 +16,7 @@ from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from pypdf import PdfReader, PdfWriter
+from rest_framework.test import APIClient
 
 from apps.orders.models import Order, OrderFile, OrderFileVersion
 from apps.pricing.models import PriceRule
@@ -77,12 +78,17 @@ class RevisionReuploadTestCase(TestCase):
         return response.json()["order"]
 
     def pay(self, order: dict) -> None:
-        checkout = self.api.post("/api/payments/checkout/", {
+        verified = self.guest_api.post("/api/orders/track/", {
+            "tracking_id": order["tracking_id"], "contact": "ana@example.com",
+        }, format="json")
+        self.assertEqual(verified.status_code, 200, verified.content)
+        checkout = self.guest_api.post("/api/payments/checkout/", {
             "order_id": order["id"], "method": "qrph", "payment_type": "full"}, format="json")
         # Checkout creates a Payment row, so DRF answers 201.
         self.assertIn(checkout.status_code, (200, 201), checkout.content)
-        self.api.post("/api/payments/webhook/simulate/",
-                      {"payment_id": checkout.json()["payment_id"]}, format="json")
+        simulated = self.api.post("/api/payments/webhook/simulate/",
+                                  {"payment_id": checkout.json()["payment_id"]}, format="json")
+        self.assertEqual(simulated.status_code, 200, simulated.content)
 
     def request_revision(self, order: dict, note: str = "Please fix the header.") -> None:
         """Pay the order, then send it back to the client with a note."""
@@ -121,13 +127,13 @@ class ReuploadVersioningTests(RevisionReuploadTestCase):
 
     def test_reupload_archives_the_superseded_upload(self):
         order, file_id = self.revision_order(pages=5)
-        response = self.reupload(order, file_id, pages=2, name="report-v2.pdf")
+        response = self.reupload(order, file_id, pages=5, name="report-v2.pdf")
         self.assertEqual(response.status_code, 200, response.content)
 
         live = OrderFile.objects.get(pk=file_id)
         self.assertEqual(live.current_version, 2)
         self.assertEqual(live.file_name, "report-v2.pdf")
-        self.assertEqual(live.page_count, 2)
+        self.assertEqual(live.page_count, 5)
 
         versions = list(live.versions.all())
         self.assertEqual(len(versions), 1)
@@ -142,7 +148,7 @@ class ReuploadVersioningTests(RevisionReuploadTestCase):
         with archived.file.open("rb") as handle:
             self.assertEqual(pdf_pages(handle.read()), 5)
         with live.file.open("rb") as handle:
-            self.assertEqual(pdf_pages(handle.read()), 2)
+            self.assertEqual(pdf_pages(handle.read()), 5)
 
     def test_reupload_is_rejected_outside_a_requested_revision(self):
         order = self.submit()
@@ -154,10 +160,14 @@ class ReuploadVersioningTests(RevisionReuploadTestCase):
 
     def test_reupload_requires_ownership_proof(self):
         order, file_id = self.revision_order()
-        self.assertEqual(self.reupload(order, file_id, client=self.guest_api).status_code, 403)
-        # The tracking ID is the guest's proof of ownership (PRD §6).
-        allowed = self.reupload(order, file_id, tracking_id=order["tracking_id"],
-                                client=self.guest_api)
+        guest = APIClient()
+        self.assertEqual(self.reupload(order, file_id, client=guest).status_code, 404)
+        # Verifying tracking ID plus contact establishes the scoped guest cookie.
+        verified = guest.post("/api/orders/track/", {
+            "tracking_id": order["tracking_id"], "contact": "ana@example.com",
+        }, format="json")
+        self.assertEqual(verified.status_code, 200, verified.content)
+        allowed = self.reupload(order, file_id, pages=5, client=guest)
         self.assertEqual(allowed.status_code, 200, allowed.content)
 
     def test_reupload_rejects_missing_and_unsupported_files(self):
@@ -169,47 +179,53 @@ class ReuploadVersioningTests(RevisionReuploadTestCase):
         self.assertEqual(unsupported.status_code, 400, unsupported.content)
         self.assertFalse(OrderFileVersion.objects.exists())
 
-    def test_reupload_discards_shop_prepared_artefacts(self):
-        order, file_id = self.revision_order()
+    def test_reupload_replaces_shop_prepared_artefacts(self):
+        order, file_id = self.revision_order(pages=2)
         live = OrderFile.objects.get(pk=file_id)
-        live.edited_file.save("edited.pdf", ContentFile(make_pdf(5)), save=True)
+        live.edited_file.save("edited.pdf", ContentFile(make_pdf(2)), save=True)
         live.final_file.save("final.pdf", ContentFile(make_pdf(2)), save=True)
+        old_final_name = live.final_file.name
         live.page_selection = [1, 2]
         live.replaced_by_admin = True
         live.edit_actions = [{"action": "center"}]
         live.save()
 
-        response = self.reupload(order, file_id, pages=3)
+        response = self.reupload(order, file_id, pages=2)
         self.assertEqual(response.status_code, 200, response.content)
         live.refresh_from_db()
-        # Derived artefacts belong to the old bytes: the new version needs a
-        # fresh admin review, so they are dropped with it.
+        # Derived artefacts belong to the old bytes: the new version gets a
+        # fresh prepared file built from the replacement source.
         self.assertFalse(live.edited_file)
-        self.assertFalse(live.final_file)
+        self.assertTrue(live.final_file)
+        self.assertNotEqual(live.final_file.name, old_final_name)
         self.assertEqual(live.page_selection, [])
         self.assertFalse(live.replaced_by_admin)
-        self.assertEqual(live.edit_actions, [])
+        self.assertEqual([entry["action"] for entry in live.edit_actions], ["prepare"])
         # ...but the snapshot keeps what the customer originally sent.
         self.assertEqual(live.versions.get(version_number=1).edit_actions, [{"action": "center"}])
 
-    def test_reupload_requotes_the_surviving_pages(self):
+    def test_paid_reupload_rejects_a_price_reduction(self):
         order, file_id = self.revision_order(pages=5)
-        before = Order.objects.get(pk=order["id"]).subtotal
-        self.reupload(order, file_id, pages=2)
+        before = Order.objects.get(pk=order["id"])
+        response = self.reupload(order, file_id, pages=2)
+        self.assertEqual(response.status_code, 409, response.content)
+        self.assertEqual(response.json()["code"], "pricing_locked")
         after = Order.objects.get(pk=order["id"])
-        self.assertEqual(after.subtotal, 2 * 300)
-        self.assertLess(after.subtotal, before)
+        self.assertEqual(after.subtotal, before.subtotal)
+        self.assertEqual(after.amount_paid, before.amount_paid)
+        self.assertEqual(OrderFile.objects.get(pk=file_id).current_version, 1)
+        self.assertFalse(OrderFileVersion.objects.exists())
 
     def test_reupload_keeps_the_order_in_revision_requested(self):
         order, file_id = self.revision_order()
-        payload = self.reupload(order, file_id).json()
+        payload = self.reupload(order, file_id, pages=5).json()
         self.assertEqual(payload["status"], Order.Status.REVISION_REQUESTED)
         self.assertEqual(payload["revision_note"], "Please fix the header.")
 
     def test_reupload_appends_to_the_version_chain(self):
         order, file_id = self.revision_order(pages=5)
-        self.assertEqual(self.reupload(order, file_id, pages=4, name="v2.pdf").status_code, 200)
-        self.assertEqual(self.reupload(order, file_id, pages=3, name="v3.pdf").status_code, 200)
+        self.assertEqual(self.reupload(order, file_id, pages=5, name="v2.pdf").status_code, 200)
+        self.assertEqual(self.reupload(order, file_id, pages=5, name="v3.pdf").status_code, 200)
         live = OrderFile.objects.get(pk=file_id)
         self.assertEqual(live.current_version, 3)
         self.assertEqual([v.version_number for v in live.versions.all()], [1, 2])
@@ -217,7 +233,7 @@ class ReuploadVersioningTests(RevisionReuploadTestCase):
 
     def test_reupload_logs_an_audit_note_without_changing_status(self):
         order, file_id = self.revision_order()
-        self.reupload(order, file_id)
+        self.reupload(order, file_id, pages=5)
         history = Order.objects.get(pk=order["id"]).history.latest("created_at")
         self.assertEqual(history.note, "Client uploaded v2 of 'report-v2.pdf'")
         self.assertEqual(history.from_status, history.to_status)
@@ -234,7 +250,7 @@ class ResubmitTests(RevisionReuploadTestCase):
 
     def test_resubmit_returns_the_order_to_review_with_history(self):
         order, file_id = self.revision_order()
-        self.reupload(order, file_id)
+        self.reupload(order, file_id, pages=5)
         response = self.resubmit(order)
         self.assertEqual(response.status_code, 200, response.content)
         payload = response.json()
@@ -249,9 +265,14 @@ class ResubmitTests(RevisionReuploadTestCase):
 
     def test_resubmit_needs_the_same_ownership_proof(self):
         order, file_id = self.revision_order()
-        self.reupload(order, file_id)
-        self.assertEqual(self.resubmit(order, client=self.guest_api).status_code, 403)
-        allowed = self.resubmit(order, tracking_id=order["tracking_id"], client=self.guest_api)
+        self.reupload(order, file_id, pages=5)
+        guest = APIClient()
+        self.assertEqual(self.resubmit(order, client=guest).status_code, 404)
+        verified = guest.post("/api/orders/track/", {
+            "tracking_id": order["tracking_id"], "contact": "ana@example.com",
+        }, format="json")
+        self.assertEqual(verified.status_code, 200, verified.content)
+        allowed = self.resubmit(order, client=guest)
         self.assertEqual(allowed.status_code, 200, allowed.content)
 
     def test_resubmit_rejected_when_not_awaiting_a_revision(self):
@@ -262,9 +283,12 @@ class ResubmitTests(RevisionReuploadTestCase):
 
     def test_order_detail_exposes_the_version_history_to_the_client(self):
         order, file_id = self.revision_order()
-        self.reupload(order, file_id)
-        response = self.guest_api.get(f"/api/orders/{order['id']}/",
-                                      {"tracking_id": order["tracking_id"]})
+        self.reupload(order, file_id, pages=5)
+        verified = self.guest_api.post("/api/orders/track/", {
+            "tracking_id": order["tracking_id"], "contact": "ana@example.com",
+        }, format="json")
+        self.assertEqual(verified.status_code, 200, verified.content)
+        response = self.guest_api.get(f"/api/orders/{order['id']}/")
         self.assertEqual(response.status_code, 200, response.content)
         file_payload = response.json()["files"][0]
         self.assertEqual(file_payload["current_version"], 2)
@@ -273,7 +297,7 @@ class ResubmitTests(RevisionReuploadTestCase):
 
     def test_admin_detail_also_carries_the_versions(self):
         order, file_id = self.revision_order()
-        self.reupload(order, file_id)
+        self.reupload(order, file_id, pages=5)
         response = self.api.get(f"/api/admin/orders/{order['id']}/")
         self.assertEqual(response.status_code, 200, response.content)
         file_payload = response.json()["files"][0]

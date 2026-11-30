@@ -22,6 +22,7 @@ This guide covers everything needed to run the full application locally, includi
 10. [Email Notifications (Optional)](#10-email-notifications-optional)
 11. [Production Deployment Notes](#11-production-deployment-notes)
 12. [Troubleshooting](#12-troubleshooting)
+13. [Backup and Restore](#13-backup-and-restore)
 
 ---
 
@@ -626,6 +627,10 @@ EMAIL_NOTIFICATIONS_ENABLED=True
 - [ ] Enable HTTPS
 - [ ] Set `EPSON_MOCK_MODE=False` (with real credentials)
 - [ ] Set `PAYMONGO_MOCK_MODE=False` (with real credentials)
+- [ ] Store `FIELD_ENCRYPTION_KEY` and `BACKUP_ENCRYPTION_KEY` in the secret vault
+- [ ] Configure a genuinely offsite backup destination and failure webhook
+- [ ] Schedule daily backups and verify the newest offsite bundle is under 26 hours old
+- [ ] Assign a restore owner and complete a quarterly database-and-media restore drill
 
 ### Database (PostgreSQL)
 
@@ -643,7 +648,7 @@ DATABASES = {
 }
 ```
 
-Add `psycopg2-binary` to `requirements.txt`.
+The project uses `psycopg[binary]`, which is already included in `requirements.txt`.
 
 ### Catalogue Migration and Deployment Order
 
@@ -674,6 +679,10 @@ DEBUG=False
 ALLOWED_HOSTS=yourdomain.com,www.yourdomain.com
 CORS_ALLOWED_ORIGINS=https://yourdomain.com,https://www.yourdomain.com
 FRONTEND_URL=https://yourdomain.com
+FIELD_ENCRYPTION_KEY=<from-secret-vault>
+BACKUP_ENCRYPTION_KEY=<independent-32-byte-base64-key>
+BACKUP_OFFSITE_DESTINATION=/offsite
+BACKUP_ALERT_WEBHOOK_URL=<operator-json-webhook>
 ```
 
 ---
@@ -715,6 +724,40 @@ curl http://127.0.0.1:8000/api/printing/capabilities/
 # Test frontend
 curl http://localhost:5173
 ```
+
+---
+
+## 13. Backup and Restore
+
+Production backups require PostgreSQL; SQLite is supported only for local
+development. The complete operational runbook, cron/systemd examples, offsite
+requirements, retention policy, and staging restore drill are in
+[DOCKER.md](DOCKER.md#encrypted-backup-and-restore).
+
+Configure an independent `BACKUP_ENCRYPTION_KEY` (or
+`BACKUP_ENCRYPTION_KEY_FILE`), `BACKUP_OFFSITE_DESTINATION`, and optionally
+`BACKUP_ALERT_WEBHOOK_URL`. Keep the backup key and the original
+`FIELD_ENCRYPTION_KEY` in a separate secret vault. Backup bundles contain
+configuration names but never secret values.
+
+Create and verify a manual backup from the repository root:
+
+```bash
+sh backend/tools/run_backup.sh
+docker compose --profile backup run --rm --no-deps --entrypoint python \
+  printservice-backup tools/restore.py /backups/<backup-id> --verify-only
+```
+
+The wrapper stops the backend, worker, and beat for consistency and restarts them
+even after failure. A successful run copies the encrypted bundle offsite and
+verifies its checksum. The production targets are a 24-hour RPO, a 4-hour RTO,
+30-day local retention with at least 7 valid bundles retained, and quarterly
+full restore drills owned by the on-call engineer with the shop owner as backup.
+
+Restore only into a new empty database and a dedicated empty media directory.
+`restore.py` refuses the source database and non-empty targets, verifies the
+manifest/HMAC, encryption tag, database dump, financial totals, migration count,
+and every media checksum before reporting success.
 
 ---
 

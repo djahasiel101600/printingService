@@ -397,7 +397,9 @@ class CatalogueInHouseCompletionTests(TestCase):
             product_max_quantity_snapshot=self.product.max_quantity,
             product_quantity=2,
             subtotal=6000,
+            amount_paid=6000,
             status=Order.Status.PENDING_REVIEW,
+            processing_status="ready",
             guest_name="Ada Customer",
             guest_contact_method="email",
             guest_contact_value="ada@example.com",
@@ -408,6 +410,7 @@ class CatalogueInHouseCompletionTests(TestCase):
             final_file="orders/inhouse/final/layout.pdf",
             file_name="layout.pdf",
             file_type=OrderFile.FileType.PDF,
+            processing_status="ready",
             replaced_by_admin=True,
         )
         self.client = APIClient()
@@ -448,10 +451,17 @@ class CatalogueInHouseCompletionTests(TestCase):
         self.assertEqual(response.status_code, 403)
         self.order.refresh_from_db()
         self.assertEqual(self.order.status, Order.Status.PENDING_REVIEW)
-        self.assertFalse(ActivityLog.objects.filter(action="order.complete_in_house").exists())
+        self.assertFalse(ActivityLog.objects.filter(
+            action="order.complete_in_house", outcome="success",
+        ).exists())
+        self.assertTrue(ActivityLog.objects.filter(
+            action="order.complete_in_house", outcome="failure",
+        ).exists())
 
     def test_custom_and_unprepared_catalogue_orders_cannot_complete_in_house(self):
-        custom = Order.objects.create(status=Order.Status.PENDING_REVIEW, subtotal=1000)
+        custom = Order.objects.create(
+            status=Order.Status.PENDING_REVIEW, subtotal=1000, processing_status="ready",
+        )
         response = self.client.post(
             f"/api/admin/orders/{custom.id}/actions/complete_in_house/",
             {}, format="json",

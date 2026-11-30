@@ -1,22 +1,22 @@
 from django.conf import settings
 from django.contrib import admin
-from django.http import JsonResponse
 from django.urls import include, path, re_path
 from django.views.static import serve as static_serve
 
+from apps.common.health_views import liveness, metrics, readiness
 from apps.payments.views import WebhookView
-
-
-def health(_request):
-    """Lightweight liveness probe used by the container healthcheck / tunnel."""
-    return JsonResponse({"status": "ok"})
+from apps.promotions.web_views import PromotionLandingView
 
 
 urlpatterns = [
-    path("api/health/", health, name="health"),
+    path("api/health/", liveness, name="health"),
+    path("api/health/live/", liveness, name="health-live"),
+    path("api/health/ready/", readiness, name="health-ready"),
+    path("api/metrics/", metrics, name="metrics"),
     path("django-admin/", admin.site.urls),
     path("api/", include("apps.accounts.urls")),
     path("api/", include("apps.catalogue.urls")),
+    path("api/", include("apps.promotions.urls")),
     path("api/", include("apps.pricing.urls")),
     path("api/", include("apps.orders.urls")),
     path("api/", include("apps.payments.urls")),
@@ -26,12 +26,11 @@ urlpatterns = [
     # this also accepts the short /webhook path some dashboards are configured
     # with (nginx forwards it here — see frontend/nginx.conf).
     re_path(r"^webhook/?$", WebhookView.as_view(), name="payments-webhook-alias"),
+    path("offers/<str:slug>/", PromotionLandingView.as_view(), name="promotion-landing"),
 ]
 
-# Serve collected static (Django admin assets) and uploaded media in every
-# environment. With DEBUG=False the dev-only `static()` helper is a no-op, so
-# the reverse proxy (nginx / cloudflared) forwards /static and /media here.
+# Serve collected static assets for the Django admin. Uploaded media is private
+# and is reachable only through ownership-checked API endpoints.
 urlpatterns += [
     re_path(r"^static/(?P<path>.*)$", static_serve, {"document_root": str(settings.STATIC_ROOT)}),
-    re_path(r"^media/(?P<path>.*)$", static_serve, {"document_root": str(settings.MEDIA_ROOT)}),
 ]

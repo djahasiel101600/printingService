@@ -1,0 +1,7 @@
+Hi {{ first_name }},
+
+Verify your email to secure your account, claim guest orders, and use verified-customer offers:
+
+{{ verify_url }}
+
+This link expires in {{ expires_hours }} hours. If you did not create this account, you can ignore this email.

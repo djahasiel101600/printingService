@@ -1,11 +1,21 @@
 #!/bin/sh
+# The image build normalizes CRLF before this script is installed.
 # Print Service backend entrypoint: wait for the database, apply migrations,
 # collect static assets, then hand off to gunicorn.
 set -e
 
 cd /app
 
-DB_ENGINE="${DB_ENGINE:-sqlite}"
+if [ "${DJANGO_ENV:-development}" = "production" ]; then
+    echo "[entrypoint] validating production configuration ..."
+    python manage.py validate_production
+fi
+
+if [ "${DJANGO_ENV:-development}" = "production" ]; then
+    DB_ENGINE="${DB_ENGINE:-postgres}"
+else
+    DB_ENGINE="${DB_ENGINE:-sqlite}"
+fi
 
 if [ "$DB_ENGINE" = "postgres" ]; then
     echo "[entrypoint] waiting for postgres at ${DB_HOST:-printservice-db}:${DB_PORT:-5432} ..."
@@ -29,6 +39,14 @@ sys.exit(1)
 PY
 fi
 
+# Celery worker/beat containers share this image but receive an explicit command.
+# Validate and wait for their dependencies, then hand off without running web-only
+# migrations or collectstatic. The backend service owns those startup steps.
+if [ "$#" -gt 0 ]; then
+    echo "[entrypoint] starting $* ..."
+    exec "$@"
+fi
+
 if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
     echo "[entrypoint] applying migrations ..."
     python manage.py migrate --noinput
@@ -49,5 +67,4 @@ exec gunicorn print_service.wsgi:application \
     --threads "${GUNICORN_THREADS:-4}" \
     --timeout "${GUNICORN_TIMEOUT:-120}" \
     --keep-alive "${GUNICORN_KEEPALIVE:-75}" \
-    --access-logfile - \
     --error-logfile -

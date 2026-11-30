@@ -1,0 +1,219 @@
+from django.conf import settings
+from django.core.validators import MinValueValidator
+from django.db import models
+from django.db.models import Q, Sum
+from django.utils import timezone
+from django.utils.text import slugify
+
+
+class Promotion(models.Model):
+    class BenefitType(models.TextChoices):
+        PERCENTAGE = "percentage", "Percentage discount"
+        FIXED_AMOUNT = "fixed_amount", "Fixed amount discount"
+        FREE_PRODUCT = "free_product", "Free catalogue product"
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        ACTIVE = "active", "Active"
+        PAUSED = "paused", "Paused"
+        ENDED = "ended", "Ended"
+
+    name = models.CharField(max_length=120)
+    slug = models.SlugField(max_length=140, unique=True, editable=False)
+    description = models.TextField(blank=True)
+    benefit_type = models.CharField(max_length=20, choices=BenefitType.choices)
+    value = models.PositiveIntegerField(
+        default=0,
+        help_text="Percentage points or discount centavos, depending on benefit type.",
+    )
+    free_product = models.ForeignKey(
+        "catalogue.Product", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="free_product_promotions",
+    )
+    free_quantity = models.PositiveSmallIntegerField(default=1)
+    eligible_product = models.ForeignKey(
+        "catalogue.Product", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="eligible_promotions",
+    )
+    eligible_category = models.CharField(max_length=80, blank=True)
+    min_spend = models.PositiveIntegerField(default=0, help_text="Centavos before discount.")
+    min_quantity = models.PositiveSmallIntegerField(default=1)
+    starts_at = models.DateTimeField(null=True, blank=True)
+    ends_at = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.DRAFT)
+    total_redemption_limit = models.PositiveIntegerField(null=True, blank=True)
+    per_customer_limit = models.PositiveIntegerField(default=1)
+    budget_amount = models.PositiveIntegerField(null=True, blank=True, help_text="Centavos.")
+    requires_code = models.BooleanField(default=False)
+    requires_email_verified = models.BooleanField(default=False)
+    is_featured = models.BooleanField(default=False)
+    landing_title = models.CharField(max_length=160, blank=True)
+    landing_message = models.TextField(blank=True)
+    banner_text = models.CharField(max_length=180, blank=True)
+    terms_text = models.TextField(blank=True)
+    cta_label = models.CharField(max_length=60, default="Claim this offer")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-is_featured", "-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=~Q(benefit_type="percentage") | Q(value__gte=1, value__lte=100),
+                name="promotion_percentage_range",
+            ),
+            models.CheckConstraint(
+                condition=~Q(benefit_type="fixed_amount") | Q(value__gte=1),
+                name="promotion_fixed_amount_positive",
+            ),
+            models.CheckConstraint(
+                condition=Q(ends_at__isnull=True) | Q(starts_at__isnull=True) | Q(ends_at__gt=models.F("starts_at")),
+                name="promotion_schedule_ordered",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            base = slugify(self.name)[:120] or "offer"
+            candidate = base
+            suffix = 2
+            while Promotion.objects.filter(slug=candidate).exists():
+                candidate = f"{base}-{suffix}"
+                suffix += 1
+            self.slug = candidate
+        super().save(*args, **kwargs)
+
+    @property
+    def is_live(self) -> bool:
+        now = timezone.now()
+        return (
+            self.status == self.Status.ACTIVE
+            and (self.starts_at is None or self.starts_at <= now)
+            and (self.ends_at is None or now < self.ends_at)
+        )
+
+    @property
+    def redemption_count(self) -> int:
+        return self.redemptions.filter(status__in=["reserved", "redeemed"]).count()
+
+    @property
+    def budget_used(self) -> int:
+        return self.redemptions.filter(status__in=["reserved", "redeemed"]).aggregate(
+            total=Sum("reserved_budget_amount"),
+        )["total"] or 0
+
+
+class PromotionCode(models.Model):
+    promotion = models.ForeignKey(Promotion, on_delete=models.CASCADE, related_name="codes")
+    code = models.CharField(max_length=32, unique=True)
+    is_active = models.BooleanField(default=True)
+    max_redemptions = models.PositiveIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code"]
+
+    def __str__(self) -> str:
+        return self.code
+
+    def save(self, *args, **kwargs):
+        self.code = (self.code or "").strip().upper().replace(" ", "")
+        super().save(*args, **kwargs)
+
+    @property
+    def redemption_count(self) -> int:
+        return self.redemptions.filter(status__in=["reserved", "redeemed"]).count()
+
+
+class PromotionRedemption(models.Model):
+    class Status(models.TextChoices):
+        RESERVED = "reserved", "Reserved"
+        REDEEMED = "redeemed", "Redeemed"
+        RELEASED = "released", "Released"
+
+    promotion = models.ForeignKey(Promotion, on_delete=models.PROTECT, related_name="redemptions")
+    code = models.ForeignKey(
+        PromotionCode, null=True, blank=True, on_delete=models.SET_NULL, related_name="redemptions",
+    )
+    order = models.OneToOneField("orders.Order", on_delete=models.PROTECT, related_name="promotion_redemption")
+    customer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="promotion_redemptions",
+    )
+    customer_email = models.EmailField(blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.RESERVED)
+    discount_amount = models.PositiveIntegerField(default=0)
+    reserved_budget_amount = models.PositiveIntegerField(default=0)
+    reserved_at = models.DateTimeField(default=timezone.now)
+    redeemed_at = models.DateTimeField(null=True, blank=True)
+    released_at = models.DateTimeField(null=True, blank=True)
+    release_reason = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        ordering = ["-reserved_at"]
+        indexes = [
+            models.Index(fields=["promotion", "status"], name="promo_redemption_status_idx"),
+            models.Index(fields=["customer_email", "promotion"], name="promo_customer_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.promotion.slug} / {self.order.tracking_id} / {self.status}"
+
+
+class OrderPromotion(models.Model):
+    order = models.ForeignKey("orders.Order", on_delete=models.PROTECT, related_name="promotions")
+    promotion = models.ForeignKey(Promotion, on_delete=models.PROTECT, related_name="order_snapshots")
+    code = models.ForeignKey(
+        PromotionCode, null=True, blank=True, on_delete=models.SET_NULL, related_name="order_snapshots",
+    )
+    name_snapshot = models.CharField(max_length=120)
+    benefit_type_snapshot = models.CharField(max_length=20)
+    value_snapshot = models.PositiveIntegerField(default=0)
+    discount_amount = models.PositiveIntegerField(default=0)
+    snapshot = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        constraints = [models.UniqueConstraint(fields=["order"], name="order_promotion_one_per_order")]
+
+    def __str__(self) -> str:
+        return f"{self.name_snapshot} / {self.order.tracking_id}"
+
+
+class PromotionEvent(models.Model):
+    class EventType(models.TextChoices):
+        VIEW = "view", "Landing page view"
+        SIGNUP = "signup", "Signup"
+        ORDER = "order", "Order"
+        RESERVED = "reserved", "Redemption reserved"
+        REDEEMED = "redeemed", "Redemption redeemed"
+        RELEASED = "released", "Redemption released"
+        REJECTED = "rejected", "Redemption rejected"
+
+    promotion = models.ForeignKey(
+        Promotion, null=True, blank=True, on_delete=models.SET_NULL, related_name="events",
+    )
+    order = models.ForeignKey(
+        "orders.Order", null=True, blank=True, on_delete=models.SET_NULL, related_name="promotion_events",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="promotion_events",
+    )
+    event_type = models.CharField(max_length=16, choices=EventType.choices)
+    utm_source = models.CharField(max_length=80, blank=True)
+    utm_medium = models.CharField(max_length=80, blank=True)
+    utm_campaign = models.CharField(max_length=120, blank=True)
+    utm_content = models.CharField(max_length=120, blank=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["promotion", "event_type"], name="promo_event_type_idx"),
+        ]

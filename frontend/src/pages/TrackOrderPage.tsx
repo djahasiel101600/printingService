@@ -31,8 +31,9 @@ export default function TrackOrderPage() {
       // The API requires the contact used when the order was placed as proof
       // that this lookup belongs to the customer — a tracking ID alone is not
       // enough to read somebody else's order.
-      const { data } = await api.get<TrackResult>(`/track/${trackingId.trim()}/`, {
-        params: contact.trim() ? { contact: contact.trim() } : undefined,
+      const { data } = await api.post<TrackResult>("/orders/track/", {
+        tracking_id: trackingId.trim(),
+        contact: contact.trim(),
       });
       setResult(data);
     } catch (err) {
@@ -45,8 +46,8 @@ export default function TrackOrderPage() {
 
   function openOrderDetails() {
     if (!result) return;
-    // Remember the order on this device so the details page (and My Orders)
-    // can be reopened without an account — the tracking ID is the proof.
+    // Remember the order on this device for guest navigation. The server-issued
+    // guest-order cookie remains the authorization proof for private requests.
     saveGuestOrder({ id: result.id, tracking_id: result.tracking_id, created_at: result.created_at });
     navigate(`/orders/${result.id}`);
   }

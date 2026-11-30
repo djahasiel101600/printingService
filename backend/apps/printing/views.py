@@ -1,16 +1,21 @@
+import logging
 import secrets
 
 from django.conf import settings
+from django.core.cache import cache
 from rest_framework import permissions
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.common.pagination import paginate
 from apps.pricing.views import IsShopAdmin, IsShopStaff
 
 from .epson import EpsonClient, EpsonError
 from .models import EpsonCredential
-from .serializers import PrintJobSerializer
+from .serializers import PrintJobListSerializer
 from .services import sync_print_jobs
+
+log = logging.getLogger(__name__)
 
 
 class CapabilitiesView(APIView):
@@ -26,11 +31,31 @@ class CapabilitiesView(APIView):
         print_mode = request.query_params.get("print_mode", "document")
         if print_mode not in ("document", "photo"):
             print_mode = "document"
-        client = EpsonClient()
+        cache_key = f"epson:capabilities:{'mock' if settings.EPSON_MOCK_MODE else 'live'}:{print_mode}"
         try:
-            payload = client.get_capabilities(print_mode)
-        except Exception as exc:  # noqa: BLE001 - surfaced as a clean API error
-            return Response({"detail": f"Printer capabilities unavailable: {exc}"}, status=503)
+            payload = cache.get(cache_key)
+        except Exception:  # noqa: BLE001 - cache availability must not break the public endpoint
+            log.warning("Epson capabilities cache read failed", exc_info=True)
+            payload = None
+
+        if payload is None:
+            client = EpsonClient()
+            try:
+                payload = client.get_capabilities(print_mode)
+            except Exception:  # noqa: BLE001 - surfaced as a clean API error
+                log.warning("Epson capabilities lookup failed", exc_info=True)
+                return Response({
+                    "detail": "Printer capabilities are temporarily unavailable.",
+                    "code": "printer_unavailable",
+                }, status=503)
+            try:
+                cache.set(
+                    cache_key,
+                    payload,
+                    timeout=max(1, int(settings.EPSON_CAPABILITIES_CACHE_SECONDS)),
+                )
+            except Exception:  # noqa: BLE001 - serve fresh data even if caching fails
+                log.warning("Epson capabilities cache write failed", exc_info=True)
         return Response({"printMode": print_mode, **payload})
 
 
@@ -41,8 +66,12 @@ class DeviceInfoView(APIView):
         client = EpsonClient()
         try:
             return Response(client.get_device_info())
-        except Exception as exc:  # noqa: BLE001
-            return Response({"detail": f"Printer unavailable: {exc}"}, status=503)
+        except Exception:  # noqa: BLE001
+            log.warning("Epson device-info lookup failed", exc_info=True)
+            return Response({
+                "detail": "Printer information is temporarily unavailable.",
+                "code": "printer_unavailable",
+            }, status=503)
 
 
 class EpsonStatusView(APIView):
@@ -81,13 +110,16 @@ class EpsonAuthUrlView(APIView):
         # error page. Catch it here so the UI can explain it instead.
         try:
             client.get_application_token(force_refresh=True)
-        except EpsonError as exc:
-            return Response({"detail": (
-                "Epson rejected these app credentials, so the sign-in link would fail "
-                f"({exc}). Open the Epson developer portal -> My Apps, regenerate the "
-                "API Key / Client ID / Client Secret, update .env, then recreate the "
-                "backend container."
-            )}, status=400)
+        except EpsonError:
+            log.warning("Epson application-token preflight failed", exc_info=True)
+            return Response({
+                "detail": (
+                    "Epson rejected the configured application credentials. Verify the "
+                    "API Key, Client ID, and Client Secret in the Epson developer portal "
+                    "and update the backend configuration before retrying."
+                ),
+                "code": "epson_credentials_rejected",
+            }, status=400)
 
         state = secrets.token_urlsafe(24)
         cred = EpsonCredential.load()
@@ -118,8 +150,12 @@ class EpsonExchangeCodeView(APIView):
         client = EpsonClient(mock_mode=False)
         try:
             tokens = client.exchange_code(code)
-        except EpsonError as exc:
-            return Response({"detail": str(exc)}, status=400)
+        except EpsonError:
+            log.warning("Epson authorization-code exchange failed", exc_info=True)
+            return Response({
+                "detail": "Epson could not complete device authorization. Please restart the authorization flow.",
+                "code": "epson_authorization_failed",
+            }, status=400)
 
         refresh = tokens.get("refresh_token")
         if not refresh:
@@ -130,7 +166,6 @@ class EpsonExchangeCodeView(APIView):
         cred.save(update_fields=["pending_state", "updated_at"])
         return Response({
             "detail": "Epson device connected. The refresh token is stored and renews automatically.",
-            "refresh_token_preview": f"{refresh[:6]}…{refresh[-4:]}",
         })
 
 
@@ -140,37 +175,53 @@ class EpsonTestConnectionView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsShopAdmin]
 
     def post(self, request):
-        mock_mode = request.data.get("mock_mode")
-        client = EpsonClient(mock_mode=mock_mode if mock_mode is not None else None)
+        requested_mock = request.data.get("mock_mode")
+        if settings.PRODUCTION_MODE and requested_mock:
+            return Response({"detail": "Mock mode is not available in production.",
+                             "code": "mock_unavailable"}, status=403)
+        mock_mode = requested_mock if requested_mock is not None else None
+        client = EpsonClient(mock_mode=mock_mode)
         result = {"mock_mode": client.mock_mode, "tests": {}}
 
         # Test 1: Application token
         try:
             app_token = client.get_application_token(force_refresh=True)
-            result["tests"]["application_token"] = {"status": "success", "token_prefix": app_token[:20] + "..." if len(app_token) > 20 else app_token}
-        except Exception as exc:
-            result["tests"]["application_token"] = {"status": "failed", "error": str(exc)[:200]}
+            result["tests"]["application_token"] = {"status": "success"}
+        except Exception:
+            log.warning("Epson application-token connection test failed", exc_info=True)
+            result["tests"]["application_token"] = {
+                "status": "failed", "code": "application_token_failed",
+            }
 
         # Test 2: Device token
         try:
             device_token = client.get_device_token()
-            result["tests"]["device_token"] = {"status": "success", "token_prefix": device_token[:20] + "..." if len(device_token) > 20 else device_token}
-        except Exception as exc:
-            result["tests"]["device_token"] = {"status": "failed", "error": str(exc)[:200]}
+            result["tests"]["device_token"] = {"status": "success"}
+        except Exception:
+            log.warning("Epson device-token connection test failed", exc_info=True)
+            result["tests"]["device_token"] = {
+                "status": "failed", "code": "device_token_failed",
+            }
 
         # Test 3: Device info
         try:
             info = client.get_device_info()
             result["tests"]["device_info"] = {"status": "success", "data": info}
-        except Exception as exc:
-            result["tests"]["device_info"] = {"status": "failed", "error": str(exc)[:200]}
+        except Exception:
+            log.warning("Epson device-info connection test failed", exc_info=True)
+            result["tests"]["device_info"] = {
+                "status": "failed", "code": "device_info_failed",
+            }
 
         # Test 4: Capabilities
         try:
             caps = client.get_capabilities("document")
             result["tests"]["capabilities"] = {"status": "success", "color_modes": caps.get("colorModes"), "paper_sizes": [p["paperSize"] for p in caps.get("paperSizes", [])]}
-        except Exception as exc:
-            result["tests"]["capabilities"] = {"status": "failed", "error": str(exc)[:200]}
+        except Exception:
+            log.warning("Epson capabilities connection test failed", exc_info=True)
+            result["tests"]["capabilities"] = {
+                "status": "failed", "code": "capabilities_failed",
+            }
 
         all_passed = all(t["status"] == "success" for t in result["tests"].values())
         result["overall"] = "success" if all_passed else "failed"
@@ -189,11 +240,17 @@ class PrintJobViewSet(APIView):
     def get(self, request):
         from .models import PrintJob
 
-        jobs = PrintJob.objects.select_related("order", "order_file").all()
+        jobs = PrintJob.objects.select_related("order", "order_file").order_by(
+            "-created_at", "-id"
+        )
         order_id = request.query_params.get("order")
         if order_id:
+            try:
+                order_id = int(order_id)
+            except (TypeError, ValueError):
+                return Response({"detail": "Order must be a numeric ID."}, status=400)
             jobs = jobs.filter(order_id=order_id)
-        return Response(PrintJobSerializer(jobs[:200], many=True).data)
+        return paginate(jobs, request, PrintJobListSerializer)
 
     def post(self, request):
         """Trigger a status sync (optionally scoped to ?order=<id>)."""

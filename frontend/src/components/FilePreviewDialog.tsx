@@ -36,8 +36,6 @@ import type {
 interface FilePreviewDialogProps {
   file: OrderFile | null;
   orderId: number;
-  /** Guest orders prove ownership with the tracking ID. */
-  trackingId?: string;
   /** Staff can flip between the original, the customer edit and the shop file. */
   allowVariants?: boolean;
   onClose: () => void;
@@ -66,12 +64,11 @@ function defaultVariant(file: OrderFile): FileVariant {
 export function buildFilePath(
   orderId: number,
   fileId: number,
-  opts: { variant?: FileVariant; download?: boolean; trackingId?: string } = {},
+  opts: { variant?: FileVariant; download?: boolean } = {},
 ): string {
   const params = new URLSearchParams();
   if (opts.variant) params.set("variant", opts.variant);
   if (opts.download) params.set("download", "1");
-  if (opts.trackingId) params.set("tracking_id", opts.trackingId);
   const query = params.toString();
   return `/orders/${orderId}/files/${fileId}/preview/${query ? `?${query}` : ""}`;
 }
@@ -85,7 +82,7 @@ export function buildFilePath(
 export function buildFileUrl(
   orderId: number,
   fileId: number,
-  opts: { variant?: FileVariant; download?: boolean; trackingId?: string } = {},
+  opts: { variant?: FileVariant; download?: boolean } = {},
 ): string {
   return `${API_URL.replace(/\/+$/, "")}${buildFilePath(orderId, fileId, opts)}`;
 }
@@ -104,8 +101,8 @@ async function fetchBlobUrl(url: string): Promise<string> {
  * Download a file without leaking the Authorization header into the address
  * bar. `window.open(url)` cannot send bearer tokens, so signed-in staff would
  * get a 403; going through axios keeps the header on the request and the blob
- * never leaves the page. Guests still work because the tracking ID travels as
- * a query parameter.
+ * never leaves the page. Guests work because the browser sends the
+ * short-lived, order-scoped guest cookie.
  */
 async function downloadFile(
   url: string,
@@ -134,7 +131,6 @@ const MAX_ZOOM = 4;
 export default function FilePreviewDialog({
   file,
   orderId,
-  trackingId,
   allowVariants = false,
   onClose,
 }: FilePreviewDialogProps) {
@@ -162,8 +158,8 @@ export default function FilePreviewDialog({
 
   const variantPath = useMemo(
     () =>
-      fileId ? buildFilePath(orderId, fileId, { variant, trackingId }) : "",
-    [orderId, fileId, variant, trackingId],
+      fileId ? buildFilePath(orderId, fileId, { variant }) : "",
+    [orderId, fileId, variant],
   );
 
   const blobQuery = useQuery({
@@ -180,7 +176,6 @@ export default function FilePreviewDialog({
     queryFn: async () => {
       const { data } = await api.get<DocumentPreview>(
         `/orders/${orderId}/files/${fileId}/contents/`,
-        { params: trackingId ? { tracking_id: trackingId } : undefined },
       );
       return data;
     },
@@ -199,11 +194,11 @@ export default function FilePreviewDialog({
     if (!fileId || !file) return;
     setDownloading(true);
     void downloadFile(
-      buildFilePath(orderId, fileId, { variant, trackingId }),
+      buildFilePath(orderId, fileId, { variant, download: true }),
       file.file_name,
       (message) => toast.error(message),
     ).finally(() => setDownloading(false));
-  }, [file, fileId, orderId, variant, trackingId]);
+  }, [file, fileId, orderId, variant]);
 
   const variants: FileVariant[] = useMemo(() => {
     if (!file || !allowVariants) return [];

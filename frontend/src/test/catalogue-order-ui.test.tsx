@@ -428,7 +428,9 @@ describe("review queue in-house completion", () => {
     const user = userEvent.setup();
     authState.user = adminUser;
     const preparedOrder: Order = { ...catalogueOrder, files: [preparedCatalogueFile] };
-    getMock.mockResolvedValue({ data: [preparedOrder] });
+    getMock.mockResolvedValue({ data: {
+      count: 1, next: null, previous: null, results: [preparedOrder],
+    } });
     postMock.mockResolvedValue({ data: {
       ...preparedOrder,
       status: "completed",
@@ -451,10 +453,12 @@ describe("review queue in-house completion", () => {
 
   it("does not offer the queue shortcut to approvers", async () => {
     authState.user = approverUser;
-    getMock.mockResolvedValue({ data: [{
-      ...catalogueOrder,
-      files: [preparedCatalogueFile],
-    }] });
+    getMock.mockResolvedValue({ data: {
+      count: 1, next: null, previous: null, results: [{
+        ...catalogueOrder,
+        files: [preparedCatalogueFile],
+      }],
+    } });
     renderAt("/admin", "/admin", <AdminOrdersPage />);
 
     expect(await screen.findByText(catalogueOrder.tracking_id)).toBeInTheDocument();
@@ -464,23 +468,25 @@ describe("review queue in-house completion", () => {
   it("disables unprepared catalogue orders and hides the shortcut for other orders", async () => {
     authState.user = adminUser;
     const preparedOrder: Order = { ...catalogueOrder, files: [preparedCatalogueFile] };
-    getMock.mockResolvedValue({ data: [
-      catalogueOrder,
-      {
-        ...preparedOrder,
-        id: 18,
-        tracking_id: "PSP-CUSTOM-002",
-        order_mode: "custom",
-        catalogue_product: null,
-      },
-      {
-        ...preparedOrder,
-        id: 19,
-        tracking_id: "PSP-CAT-003",
-        status: "completed",
-        status_display: "Completed",
-      },
-    ] });
+    getMock.mockResolvedValue({ data: {
+      count: 3, next: null, previous: null, results: [
+        catalogueOrder,
+        {
+          ...preparedOrder,
+          id: 18,
+          tracking_id: "PSP-CUSTOM-002",
+          order_mode: "custom",
+          catalogue_product: null,
+        },
+        {
+          ...preparedOrder,
+          id: 19,
+          tracking_id: "PSP-CAT-003",
+          status: "completed",
+          status_display: "Completed",
+        },
+      ],
+    } });
     renderAt("/admin", "/admin", <AdminOrdersPage />);
 
     expect(await screen.findByText(catalogueOrder.tracking_id)).toBeInTheDocument();

@@ -61,8 +61,9 @@ class StaffManagementTestCase(TestCase):
             "order_id": order["id"], "method": "qrph", "payment_type": "full",
         }, format="json")
         self.assertIn(checkout.status_code, (200, 201), checkout.content)
-        api.post("/api/payments/webhook/simulate/",
-                 {"payment_id": checkout.json()["payment_id"]}, format="json")
+        simulated = self.owner_api.post("/api/payments/webhook/simulate/",
+                                        {"payment_id": checkout.json()["payment_id"]}, format="json")
+        self.assertEqual(simulated.status_code, 200, simulated.content)
         return order
 
     @property
@@ -187,7 +188,7 @@ class ApproverPermissionsTests(StaffManagementTestCase):
 
         queue = api.get("/api/admin/orders/", {"status": "pending_review"})
         self.assertEqual(queue.status_code, 200, queue.content)
-        self.assertIn(order["id"], [entry["id"] for entry in queue.json()])
+        self.assertIn(order["id"], [entry["id"] for entry in queue.json()["results"]])
 
         detail = api.get(f"/api/admin/orders/{order['id']}/")
         self.assertEqual(detail.status_code, 200, detail.content)

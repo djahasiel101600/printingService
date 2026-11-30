@@ -1,0 +1,72 @@
+# Local development override (requires Docker Compose v2.24+ for !reset).
+# Use the committed development template; no production secrets are required.
+#   docker compose --env-file .env.dev.example -f docker-compose.yml -f docker-compose.dev.yml up --build
+#
+# PostgreSQL is excluded by a profile; SQLite, provider mocks, and console email
+# are explicit here rather than being production defaults. Redis/Celery remain
+# enabled so asynchronous workflows can be exercised locally.
+
+x-development-backend: &development-backend
+  DJANGO_ENV: development
+  DEBUG: "True"
+  ALLOWED_HOSTS: "localhost,127.0.0.1,printservice-backend,printservice-frontend,testserver"
+  CORS_ALLOWED_ORIGINS: "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://127.0.0.1:8080"
+  CSRF_TRUSTED_ORIGINS: "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://127.0.0.1:8080,http://testserver"
+  AUTH_COOKIE_SECURE: "False"
+  GUEST_COOKIE_SECURE: "False"
+  LEGACY_BEARER_EXCHANGE_ENABLED: "True"
+  DB_ENGINE: sqlite
+  SQLITE_PATH: /app/data/db.sqlite3
+  CACHE_BACKEND: django.core.cache.backends.redis.RedisCache
+  EPSON_MOCK_MODE: "True"
+  PAYMONGO_MOCK_MODE: "True"
+  PAYMONGO_SIMULATION_ENABLED: "True"
+  EMAIL_BACKEND: django.core.mail.backends.console.EmailBackend
+  DEFAULT_FROM_EMAIL: printshop@example.com
+  ASYNC_FILE_PROCESSING_ENABLED: "True"
+  LOG_FORMAT: text
+  LOG_LEVEL: DEBUG
+  METRICS_ENABLED: "False"
+  GUNICORN_WORKERS: "1"
+  CELERY_WORKER_CONCURRENCY: "1"
+
+services:
+  printservice-backend:
+    environment:
+      <<: *development-backend
+    depends_on: !reset
+      printservice-redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health/ready/', timeout=4)"
+      interval: 30s
+      timeout: 8s
+      start_period: 45s
+      retries: 3
+
+  printservice-worker:
+    environment:
+      <<: *development-backend
+      RUN_MIGRATIONS: "False"
+    depends_on: !reset
+      printservice-redis:
+        condition: service_healthy
+
+  printservice-beat:
+    environment:
+      <<: *development-backend
+      RUN_MIGRATIONS: "False"
+    depends_on: !reset
+      printservice-redis:
+        condition: service_healthy
+
+  printservice-frontend:
+    ports:
+      - "8080:80"
+
+  printservice-db:
+    profiles: ["postgres"]

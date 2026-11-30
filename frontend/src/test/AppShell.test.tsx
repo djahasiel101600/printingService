@@ -29,6 +29,10 @@ function makeUser(overrides: Partial<CurrentUser>): CurrentUser {
     is_shop_admin: false,
     is_approver: false,
     can_review_orders: false,
+    email_verified: true,
+    marketing_opt_in: false,
+    signup_source: "website",
+    signup_campaign: "",
     ...overrides,
   };
 }
@@ -51,11 +55,11 @@ describe("AppShell navigation by role", () => {
 
     expect(screen.getByRole("link", { name: /new order/i })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /track order/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /catalogue/i })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /my orders/i })).not.toBeInTheDocument();
 
     expect(screen.queryByRole("link", { name: /^admin$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /pricing/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /catalogue/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /staff/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /customers/i })).not.toBeInTheDocument();
   });
@@ -65,9 +69,9 @@ describe("AppShell navigation by role", () => {
     renderShell();
 
     expect(screen.getByRole("link", { name: /new order/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /catalogue/i })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^admin$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /pricing/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /catalogue/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /staff/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /customers/i })).not.toBeInTheDocument();
   });
@@ -81,7 +85,7 @@ describe("AppShell navigation by role", () => {
     renderShell();
 
     expect(screen.getByRole("link", { name: /review queue/i })).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /catalogue/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /catalogue/i })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /pricing/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^staff$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /customers/i })).not.toBeInTheDocument();
@@ -102,6 +106,7 @@ describe("AppShell navigation by role", () => {
     expect(screen.getByRole("menuitem", { name: /review queue/i })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /pricing/i })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /catalogue/i })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /promotions/i })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /^staff$/i })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /customers/i })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /api settings/i })).toBeInTheDocument();
@@ -159,7 +164,8 @@ describe("AppShell mobile navigation", () => {
     expect(within(drawer).getByRole("link", { name: /create order for customer/i })).toBeInTheDocument();
     expect(within(drawer).getByRole("link", { name: /review queue/i })).toBeInTheDocument();
     expect(within(drawer).getByRole("link", { name: /pricing/i })).toBeInTheDocument();
-    expect(within(drawer).getByRole("link", { name: /catalogue/i })).toBeInTheDocument();
+    expect(within(drawer).getAllByRole("link", { name: /catalogue/i })).toHaveLength(2);
+    expect(within(drawer).getByRole("link", { name: /promotions/i })).toBeInTheDocument();
     expect(within(drawer).getByRole("link", { name: /customers/i })).toBeInTheDocument();
   });
 

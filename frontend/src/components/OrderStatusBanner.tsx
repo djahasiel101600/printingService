@@ -6,6 +6,7 @@ import {
   CreditCard,
   FileWarning,
   Hourglass,
+  Loader2,
   PauseCircle,
   Printer,
   RefreshCw,
@@ -13,6 +14,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 
 import { ORDER_PHASES, statusMeta, type StatusTone } from "@/lib/constants";
+import type { ProcessingStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 /**
@@ -89,6 +91,78 @@ export function OrderStatusBanner({
         </div>
       </div>
       <OrderStepper status={status} className="mt-4 border-t border-current/10 pt-4" />
+    </section>
+  );
+}
+
+export function ProcessingStatusBanner({
+  status,
+  errorCode = "",
+  refreshError = false,
+  onRetry,
+  className,
+}: {
+  status: ProcessingStatus;
+  /** Stable server code used only to select safe copy, never rendered verbatim. */
+  errorCode?: string;
+  refreshError?: boolean;
+  onRetry?: () => void;
+  className?: string;
+}) {
+  if (status === "ready") return null;
+
+  const failed = status === "failed";
+  const processing = status === "processing";
+  const Icon = failed ? AlertTriangle : Loader2;
+  const tone: StatusTone = failed ? "danger" : "info";
+  const failureCopy =
+    errorCode === "processing_unavailable"
+      ? "We couldn't start preparing your files. Your order is saved; please try again later or contact the shop."
+      : errorCode === "stale_source"
+        ? "The source file changed while it was being prepared. Please contact the shop before continuing."
+        : "We couldn't finish preparing one or more files. Your order is saved, but payment and printing are paused.";
+
+  return (
+    <section
+      role={failed ? "alert" : "status"}
+      aria-live={failed ? "assertive" : "polite"}
+      aria-label="File processing status"
+      className={cn("rounded-lg border p-4 sm:p-5", TONE_BORDER[tone], className)}
+    >
+      <div className="flex items-start gap-3">
+        <Icon
+          className={cn("mt-0.5 h-5 w-5 shrink-0", TONE_ICON[tone], !failed && "animate-spin")}
+          aria-hidden="true"
+        />
+        <div className="min-w-0 flex-1 space-y-1">
+          <h2 className="text-base font-semibold leading-tight sm:text-lg">
+            {failed
+              ? "File preparation needs attention"
+              : processing
+                ? "Still preparing your files"
+                : "Preparing your files"}
+          </h2>
+          <p className="text-sm text-foreground/80">
+            {failed
+              ? failureCopy
+              : "Your order is saved. We'll finish checking the pages, price, and print layout before payment opens."}
+          </p>
+          {refreshError && !failed && (
+            <p className="pt-1 text-sm text-foreground/80">
+              We couldn't refresh the status. Your order is still saved.
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="ml-2 font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  Try again
+                </button>
+              )}
+            </p>
+          )}
+        </div>
+      </div>
     </section>
   );
 }

@@ -14,8 +14,21 @@ def generate_tracking_id() -> str:
     return f"PSP-{body}"
 
 
+class OrderQuerySet(models.QuerySet):
+    def active(self):
+        return self.filter(deleted_at__isnull=True)
+
+
+class OrderManager(models.Manager.from_queryset(OrderQuerySet)):
+    def get_queryset(self):
+        return super().get_queryset().filter(deleted_at__isnull=True)
+
+
 class Order(models.Model):
     """A print order. Follows the status lifecycle in PRD §8."""
+
+    objects = OrderManager()
+    all_objects = models.Manager()
 
     class Status(models.TextChoices):
         DRAFT = "draft", "Draft"
@@ -65,8 +78,10 @@ class Order(models.Model):
     # pickup, or a payment recorded by staff at the counter.
     payment_method = models.CharField(max_length=16, choices=PaymentMethod.choices, blank=True)
 
-    subtotal = models.PositiveIntegerField(default=0, help_text="Centavos")
-    # Itemised color/mono lines behind the current subtotal.
+    subtotal = models.PositiveIntegerField(default=0, help_text="Final payable centavos")
+    gross_subtotal = models.PositiveIntegerField(default=0, help_text="Centavos before promotions")
+    discount_total = models.PositiveIntegerField(default=0, help_text="Centavos discounted")
+    # Itemised color/mono lines and promotion adjustments behind the subtotal.
     quote_breakdown = models.JSONField(default=list, blank=True)
     amount_paid = models.PositiveIntegerField(default=0, help_text="Centavos")
 
@@ -84,6 +99,31 @@ class Order(models.Model):
     product_max_quantity_snapshot = models.PositiveSmallIntegerField(null=True, blank=True)
     product_quantity = models.PositiveSmallIntegerField(null=True, blank=True)
 
+    promotion_request = models.ForeignKey(
+        "promotions.Promotion", null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="requested_orders",
+    )
+    promotion_code_input = models.CharField(max_length=32, blank=True)
+
+    pricing_locked_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    deleted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="deleted_orders",
+    )
+    deletion_reason = models.TextField(blank=True)
+    processing_status = models.CharField(
+        max_length=16,
+        choices=[("pending", "Pending"), ("processing", "Processing"),
+                 ("ready", "Ready"), ("failed", "Failed")],
+        default="pending",
+    )
+    processing_error_code = models.CharField(max_length=64, blank=True)
+    processing_attempts = models.PositiveSmallIntegerField(default=0)
+    processing_completed_at = models.DateTimeField(null=True, blank=True)
+    processing_key = models.CharField(max_length=64, blank=True, db_index=True)
+    files_purged_at = models.DateTimeField(null=True, blank=True)
+
     admin_notes = models.TextField(blank=True, help_text="Internal notes, never shown to clients")
     revision_note = models.TextField(blank=True, help_text="Sent to the client when a revision is requested")
 
@@ -98,6 +138,10 @@ class Order(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["status", "created_at"], name="order_status_created_idx"),
+            models.Index(fields=["user", "created_at"], name="order_user_created_idx"),
+        ]
 
     def __str__(self) -> str:
         return f"{self.tracking_id} ({self.get_status_display()})"
@@ -113,20 +157,19 @@ class Order(models.Model):
 
     @property
     def is_paid_in_full(self) -> bool:
-        return self.amount_paid >= self.subtotal and self.subtotal > 0
+        return self.subtotal == 0 or self.amount_paid >= self.subtotal
 
     @property
     def refunded_amount(self) -> int:
         """Total centavos refunded back to the customer across this order.
 
-        Derived from the order's own payments (``status == "refunded"``) so it
-        needs no extra column. The reverse ``payments`` relation comes from
-        ``Payment.order``; the status string is matched literally to avoid
-        importing the Payment model here, which imports ``Order`` (circular).
+        Derived from succeeded refund rows attached to this order's payments.
+        The reverse ``payments`` relation comes from ``Payment.order``.
         """
         return sum(
-            payment.amount
-            for payment in self.payments.filter(status="refunded")
+            refund.amount
+            for payment in self.payments.all()
+            for refund in payment.refunds.filter(status="succeeded")
         )
 
     @property
@@ -152,24 +195,19 @@ class Order(models.Model):
         return any(value == str(candidate).strip().lower() for candidate in candidates if candidate)
 
     def set_status(self, new_status: str, note: str = "", actor=None, save: bool = True):
-        """Transition status, record history, and stamp lifecycle timestamps."""
-        old = self.status
-        self.status = new_status
-        now = timezone.now()
-        if new_status == self.Status.APPROVED_QUEUED and not self.approved_at:
-            self.approved_at = now
-        if new_status == self.Status.COMPLETED:
-            self.completed_at = now
-        if save:
-            self.save()
-            OrderStatusHistory.objects.create(
-                order=self, from_status=old, to_status=new_status,
-                note=note,
-                actor=actor if getattr(actor, "is_authenticated", False) else None,
-            )
-            from .services.notifications import notify_status_change
+        """Compatibility wrapper around the locked lifecycle service."""
+        from .services.lifecycle import transition_order
 
-            notify_status_change(self, old, new_status, note)
+        if not save:
+            raise ValueError("Order status changes must be persisted through transition_order().")
+        transitioned = transition_order(
+            self, new_status, note=note, actor=actor, audit_action="order.transition",
+        )
+        self.status = transitioned.status
+        self.approved_at = transitioned.approved_at
+        self.completed_at = transitioned.completed_at
+        self.pricing_locked_at = transitioned.pricing_locked_at
+        self.updated_at = transitioned.updated_at
 
     def quote_specs(self) -> list[dict]:
         from .services.color_analysis import effective_page_modes
@@ -196,7 +234,7 @@ class Order(models.Model):
         if not self.tracking_id:
             for _ in range(10):
                 candidate = generate_tracking_id()
-                if not Order.objects.filter(tracking_id=candidate).exists():
+                if not Order.all_objects.filter(tracking_id=candidate).exists():
                     self.tracking_id = candidate
                     break
         super().save(*args, **kwargs)
@@ -264,6 +302,15 @@ class OrderFile(models.Model):
     file_type = models.CharField(max_length=8, choices=FileType.choices)
     content_type = models.CharField(max_length=100, blank=True)
     size = models.PositiveIntegerField(default=0)
+    checksum = models.CharField(max_length=64, blank=True, db_index=True)
+    processing_status = models.CharField(
+        max_length=16,
+        choices=[("pending", "Pending"), ("processing", "Processing"),
+                 ("ready", "Ready"), ("failed", "Failed")],
+        default="ready",
+    )
+    processing_error_code = models.CharField(max_length=64, blank=True)
+    processing_key = models.CharField(max_length=64, blank=True, db_index=True)
     page_count = models.PositiveIntegerField(default=1)
     # Visible-colour analysis of the current source, plus deliberate staff
     # overrides used only when the specification's color_mode is ``auto``.
@@ -306,9 +353,11 @@ class OrderFile(models.Model):
         converted upload the admin pasted in, or one rendered here
         (``edited_file``/``final_file``).
         """
-        if self.file_type in {self.FileType.PDF, self.FileType.IMAGE}:
-            return True
-        return bool(self.edited_file or self.final_file)
+        if self.processing_status != "ready":
+            return False
+        if self.file_type == self.FileType.DOCUMENT and not (self.edited_file or self.final_file):
+            return False
+        return True
 
     @property
     def selected_pages(self) -> list[int]:
@@ -340,8 +389,13 @@ class OrderFile(models.Model):
 
     @property
     def print_file(self):
-        """The file that goes to the printer: shop-prepared > edited > original."""
-        return self.final_file or self.edited_file or self.file
+        """Prefer a prepared artifact only while it matches the current source/spec."""
+        if self.final_file:
+            from .services.print_prep import prepared_artifact_is_current
+
+            if prepared_artifact_is_current(self):
+                return self.final_file
+        return self.edited_file or self.file
 
     @property
     def print_file_name(self) -> str:
@@ -356,7 +410,8 @@ class OrderFile(models.Model):
         Anything the shop prepared is a PDF (page selection, a rendered
         document, a converted upload); a customer image edit lands as JPEG.
         """
-        if self.final_file or self.edited_file:
+        field = self.print_file
+        if field.name in {self.final_file.name, self.edited_file.name}:
             # Rendered documents and trimmed PDFs are always PDFs.
             pdf = {self.FileType.PDF, self.FileType.DOCUMENT}
             return "application/pdf" if self.file_type in pdf else "image/jpeg"

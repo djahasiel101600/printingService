@@ -8,7 +8,7 @@ from PIL import Image
 from pypdf import PdfWriter
 
 from apps.orders.models import Order, OrderFile
-from apps.payments.models import Payment
+from apps.payments.models import Payment, Refund
 from apps.pricing.models import PriceRule
 from apps.pricing.quotation import compute_quote, find_rule
 
@@ -104,8 +104,7 @@ class OrderLifecycleTests(TestCase):
         tracking_id = payload["order"]["tracking_id"]
         response = self.client_api.post(
             f"/api/orders/{order_id}/files/{file_id}/edit/",
-            {"action": "crop", "params": json.dumps({"x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5}),
-             "tracking_id": tracking_id},
+            {"action": "crop", "params": json.dumps({"x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5})},
             format="multipart",
         )
         self.assertEqual(response.status_code, 200, response.content)
@@ -120,8 +119,7 @@ class OrderLifecycleTests(TestCase):
         order_id = payload["order"]["id"]
         response = self.client_api.post(
             f"/api/orders/{order_id}/files/{file_id}/edit/",
-            {"action": "split", "params": json.dumps({"pages": [1, 3]}),
-             "tracking_id": payload["order"]["tracking_id"]},
+            {"action": "split", "params": json.dumps({"pages": [1, 3]})},
             format="multipart",
         )
         self.assertEqual(response.status_code, 200, response.content)
@@ -140,8 +138,9 @@ class OrderLifecycleTests(TestCase):
         payment = Payment.objects.get(pk=checkout.json()["payment_id"])
         self.assertEqual(payment.status, Payment.Status.PENDING)
 
-        # Simulated webhook (mock mode)
-        webhook = self.client_api.post("/api/payments/webhook/simulate/", {
+        # Simulated webhook (development only, admin authenticated).
+        admin = self._admin_client()
+        webhook = admin.post("/api/payments/webhook/simulate/", {
             "payment_id": payment.pk,
         }, format="json")
         self.assertEqual(webhook.status_code, 200, webhook.content)
@@ -150,29 +149,38 @@ class OrderLifecycleTests(TestCase):
         self.assertEqual(order_obj.status, Order.Status.PENDING_REVIEW)
         self.assertEqual(order_obj.amount_paid, 1800)
 
-        # Guest tracking with the correct contact succeeds
-        track = self.client_api.get(
-            f"/api/track/{order_obj.tracking_id}/", {"contact": "juan@example.com"})
+        # Guest tracking verifies the contact in a POST body and sets a scoped cookie.
+        track = self.client_api.post(
+            "/api/orders/track/",
+            {"tracking_id": order_obj.tracking_id, "contact": "juan@example.com"},
+            format="json",
+        )
         self.assertEqual(track.status_code, 200)
         self.assertEqual(track.json()["status"], "pending_review")
 
-        # A wrong contact is refused. 403 (not 404) because the tracking ID is
-        # real — only the contact check failed — and the message tells the
-        # guest exactly what to do instead of a dead end.
-        track_bad = self.client_api.get(
-            f"/api/track/{order_obj.tracking_id}/", {"contact": "whoever@else.com"})
-        self.assertEqual(track_bad.status_code, 403)
-        self.assertIn("does not match", track_bad.json()["detail"])
+        # A wrong contact is refused without disclosing order details.
+        track_bad = self.client_api.post(
+            "/api/orders/track/",
+            {"tracking_id": order_obj.tracking_id, "contact": "whoever@else.com"},
+            format="json",
+        )
+        self.assertEqual(track_bad.status_code, 404)
+        self.assertEqual(track_bad.json()["code"], "order_not_found")
 
         # An unknown tracking ID is a genuine 404.
-        track_missing = self.client_api.get(
-            "/api/track/PSP-ZZZZ-ZZZZ/", {"contact": "juan@example.com"})
+        track_missing = self.client_api.post(
+            "/api/orders/track/",
+            {"tracking_id": "PSP-ZZZZ-ZZZZ", "contact": "juan@example.com"},
+            format="json",
+        )
         self.assertEqual(track_missing.status_code, 404)
 
         # Lookup tolerates the casing people actually type.
-        track_loose = self.client_api.get(
-            f"/api/track/{order_obj.tracking_id.lower()}/",
-            {"contact": "JUAN@EXAMPLE.COM"})
+        track_loose = self.client_api.post(
+            "/api/orders/track/",
+            {"tracking_id": order_obj.tracking_id.lower(), "contact": "JUAN@EXAMPLE.COM"},
+            format="json",
+        )
         self.assertEqual(track_loose.status_code, 200)
 
     def _admin_client(self):
@@ -205,12 +213,13 @@ class OrderLifecycleTests(TestCase):
             "order_id": order_id, "payment_type": "partial",
         }, format="json")
         payment_id = checkout.json()["payment_id"]
-        self.client_api.post("/api/payments/webhook/simulate/", {"payment_id": payment_id}, format="json")
-
         admin = self._admin_client()
+        webhook = admin.post("/api/payments/webhook/simulate/", {"payment_id": payment_id}, format="json")
+        self.assertEqual(webhook.status_code, 200, webhook.content)
+
         queue = admin.get("/api/admin/orders/", {"status": "pending_review"})
         self.assertEqual(queue.status_code, 200)
-        self.assertTrue(any(o["id"] == order_id for o in queue.json()))
+        self.assertTrue(any(o["id"] == order_id for o in queue.json()["results"]))
 
         # Approve -> Epson mock job created, uploaded, executed
         approve = admin.post(f"/api/admin/orders/{order_id}/actions/approve/", {}, format="json")
@@ -230,7 +239,9 @@ class OrderLifecycleTests(TestCase):
         order_obj.refresh_from_db()
         self.assertEqual(order_obj.status, Order.Status.PRINTED_READY)
 
-        # Ready -> Complete
+        # Ready -> settle the remaining pickup balance -> Complete
+        settle = admin.post(f"/api/admin/orders/{order_id}/actions/record_payment/", {}, format="json")
+        self.assertEqual(settle.status_code, 200, settle.content)
         complete = admin.post(f"/api/admin/orders/{order_id}/actions/complete/", {}, format="json")
         self.assertEqual(complete.status_code, 200, complete.content)
         self.assertEqual(Order.objects.get(pk=order_id).status, Order.Status.COMPLETED)
@@ -241,15 +252,22 @@ class OrderLifecycleTests(TestCase):
         checkout = self.client_api.post("/api/payments/checkout/", {
             "order_id": order_id, "payment_type": "full"}, format="json")
         payment_id = checkout.json()["payment_id"]
-        self.client_api.post("/api/payments/webhook/simulate/", {"payment_id": payment_id}, format="json")
-
         admin = self._admin_client()
+        webhook = admin.post("/api/payments/webhook/simulate/", {"payment_id": payment_id}, format="json")
+        self.assertEqual(webhook.status_code, 200, webhook.content)
+
         response = admin.post(f"/api/admin/orders/{order_id}/actions/reject/",
                               {"reason": "Copyrighted material"}, format="json")
         self.assertEqual(response.status_code, 200, response.content)
         order_obj = Order.objects.get(pk=order_id)
         self.assertEqual(order_obj.status, Order.Status.REJECTED)
         payment = Payment.objects.get(pk=payment_id)
+        from apps.payments.refunds import process_refund_now
+
+        refund = Refund.objects.get(payment=payment)
+        self.assertEqual(refund.status, Refund.Status.REQUESTED)
+        process_refund_now(refund.pk)
+        payment.refresh_from_db()
         self.assertEqual(payment.status, Payment.Status.REFUNDED)
 
 
@@ -348,30 +366,47 @@ class OrderFlowRegressionTests(TestCase):
         admin = self._admin_client()
         listed = admin.get("/api/admin/orders/")
         self.assertEqual(listed.status_code, 200)
-        self.assertTrue(len(listed.json()) > 0)
-        for entry in listed.json():
+        listed_body = listed.json()
+        self.assertGreater(listed_body["count"], 0)
+        self.assertTrue(listed_body["results"])
+        for entry in listed_body["results"]:
             self.assertIn("subtotal_peso", entry)
             self.assertIn("balance_due_peso", entry)
 
     # ------------------------------------------- guest order confirmation
-    def test_guest_order_detail_requires_tracking_proof(self):
+    def test_guest_order_detail_requires_a_verified_session(self):
+        from rest_framework.test import APIClient
+
         payload = self._create_guest_order()
         order_id, tracking_id = payload["order"]["id"], payload["order"]["tracking_id"]
+        guest = APIClient()
 
-        denied = self.client_api.get(f"/api/orders/{order_id}/")
-        self.assertEqual(denied.status_code, 403)
+        denied = guest.get(f"/api/orders/{order_id}/")
+        self.assertEqual(denied.status_code, 404)
 
-        wrong = self.client_api.get(f"/api/orders/{order_id}/", {"tracking_id": "PSP-XXXX-XXXX"})
-        self.assertEqual(wrong.status_code, 403)
+        wrong = guest.post("/api/orders/track/", {
+            "tracking_id": "PSP-XXXX-XXXX", "contact": "juan@example.com",
+        }, format="json")
+        self.assertEqual(wrong.status_code, 404)
+        self.assertEqual(guest.get(f"/api/orders/{order_id}/").status_code, 404)
 
-        ok = self.client_api.get(f"/api/orders/{order_id}/", {"tracking_id": tracking_id})
+        verified = guest.post("/api/orders/track/", {
+            "tracking_id": tracking_id, "contact": "juan@example.com",
+        }, format="json")
+        self.assertEqual(verified.status_code, 200)
+        ok = guest.get(f"/api/orders/{order_id}/")
         self.assertEqual(ok.status_code, 200)
         self.assertEqual(ok.json()["tracking_id"], tracking_id)
+        self.assertNotIn("admin_notes", ok.json())
+        self.assertNotIn("file", ok.json()["files"][0])
 
     def test_track_result_includes_order_id(self):
         payload = self._create_guest_order()
-        response = self.client_api.get(
-            f"/api/track/{payload['order']['tracking_id']}/", {"contact": "juan@example.com"})
+        response = self.client_api.post(
+            "/api/orders/track/",
+            {"tracking_id": payload["order"]["tracking_id"], "contact": "juan@example.com"},
+            format="json",
+        )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["id"], payload["order"]["id"])
 
@@ -395,7 +430,7 @@ class OrderFlowRegressionTests(TestCase):
         # Admin sees it in the review queue (guest orders stay traceable).
         admin = self._admin_client()
         queue = admin.get("/api/admin/orders/", {"status": "pending_review"})
-        self.assertTrue(any(o["id"] == order_id for o in queue.json()))
+        self.assertTrue(any(o["id"] == order_id for o in queue.json()["results"]))
 
     def test_admin_can_disable_pay_on_pickup(self):
         # Anonymous writers are rejected.
@@ -502,7 +537,8 @@ class OrderFlowRegressionTests(TestCase):
 
         # Traceable in the admin queue by customer name.
         listed = admin.get("/api/admin/orders/", {"search": "Maria"})
-        self.assertTrue(any(o["id"] == order["id"] for o in listed.json()))
+        self.assertEqual(listed.status_code, 200, listed.content)
+        self.assertTrue(any(o["id"] == order["id"] for o in listed.json()["results"]))
 
     def test_admin_creates_order_linked_to_registered_customer(self):
         from django.contrib.auth import get_user_model
@@ -537,7 +573,7 @@ class OrderFlowRegressionTests(TestCase):
         client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.json()['access']}")
         mine = client.get("/api/orders/mine/")
         self.assertEqual(mine.status_code, 200)
-        self.assertTrue(any(o["id"] == order["id"] for o in mine.json()))
+        self.assertTrue(any(o["id"] == order["id"] for o in mine.json()["results"]))
 
     def test_admin_customer_search_endpoint(self):
         from django.contrib.auth import get_user_model

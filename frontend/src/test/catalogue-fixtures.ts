@@ -75,6 +75,8 @@ export const catalogueFile: OrderFile = {
   edited_file: null,
   final_file: null,
   has_final_file: false,
+  processing_status: "ready",
+  processing_error_code: "",
   replaced_by_admin: false,
   rendered_by_admin: false,
   current_version: 1,
@@ -132,6 +134,8 @@ export const catalogueOrder: Order = {
   product_quantity: 2,
   status: "pending_review",
   status_display: "Pending review",
+  processing_status: "ready",
+  processing_error_code: "",
   payment_type: "full",
   payment_method: "",
   client_name: "Ada Customer",
@@ -168,6 +172,10 @@ export const adminUser: CurrentUser = {
   is_shop_admin: true,
   is_approver: true,
   can_review_orders: true,
+  email_verified: true,
+  marketing_opt_in: false,
+  signup_source: "website",
+  signup_campaign: "",
 };
 
 export const approverUser: CurrentUser = {

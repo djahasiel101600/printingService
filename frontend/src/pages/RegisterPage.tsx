@@ -5,17 +5,19 @@ import { toast } from "sonner";
 import { useAuth } from "@/components/auth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiErrorMessage } from "@/lib/api";
+import { getSignupAttribution } from "@/lib/attribution";
 
 export default function RegisterPage() {
   const { register } = useAuth();
   const navigate = useNavigate();
-  const [form, setForm] = useState({ email: "", password: "", first_name: "", last_name: "", phone: "" });
+  const [form, setForm] = useState({ email: "", password: "", first_name: "", last_name: "", phone: "", marketing_opt_in: false });
   const [loading, setLoading] = useState(false);
 
-  function update(field: string, value: string) {
+  function update(field: string, value: string | boolean) {
     setForm((prev) => ({ ...prev, [field]: value }));
   }
 
@@ -23,9 +25,21 @@ export default function RegisterPage() {
     e.preventDefault();
     setLoading(true);
     try {
-      await register(form);
-      toast.success("Account created!");
-      navigate("/");
+      const attribution = getSignupAttribution();
+      await register({
+        email: form.email,
+        password: form.password,
+        first_name: form.first_name,
+        last_name: form.last_name,
+        phone: form.phone || undefined,
+        marketing_opt_in: form.marketing_opt_in,
+        signup_source: attribution.signup_source,
+        signup_campaign: attribution.signup_campaign,
+        signup_utm: attribution.signup_utm,
+        promotion: attribution.promotion,
+      });
+      toast.success("Account created! Check your email to verify it.");
+      navigate(`/verify-email?email=${encodeURIComponent(form.email)}&sent=1`);
     } catch (err) {
       toast.error(apiErrorMessage(err));
     } finally {
@@ -72,6 +86,20 @@ export default function RegisterPage() {
                 autoComplete="new-password"
               />
             </div>
+            <div className="flex items-start gap-3 rounded-md border p-3">
+              <Checkbox
+                id="marketing-opt-in"
+                checked={form.marketing_opt_in}
+                onCheckedChange={(checked) => update("marketing_opt_in", checked === true)}
+                className="mt-0.5"
+              />
+              <Label htmlFor="marketing-opt-in" className="font-normal leading-relaxed">
+                Email me about new products and limited-time offers. Optional.
+              </Label>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              We&apos;ll email a verification link. Verifying also links guest orders placed with this email to your account.
+            </p>
             <Button type="submit" className="w-full" disabled={loading}>
               {loading ? "Creating account…" : "Sign up"}
             </Button>

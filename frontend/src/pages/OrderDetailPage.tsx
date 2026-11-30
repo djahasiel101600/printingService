@@ -38,6 +38,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/StatusBadge";
+import { ProcessingStatusBanner } from "@/components/OrderStatusBanner";
 import FilePreviewDialog from "@/components/FilePreviewDialog";
 import OrderReceiptDialog from "@/components/OrderReceiptDialog";
 import QuoteBreakdown from "@/components/QuoteBreakdown";
@@ -95,8 +96,9 @@ export default function OrderDetailPage() {
   const [showReceipt, setShowReceipt] = useState(false);
   const reuploadInput = useRef<HTMLInputElement>(null);
 
-  // Orders placed without an account are proven by their tracking ID, which
-  // is stored on this device right after checkout (see NewOrderPage).
+  // Orders placed without an account are remembered on this device. Access
+  // itself is proven by the short-lived, order-scoped guest cookie established
+  // during creation or tracking; the tracking ID is never sent in a URL.
   const guestRef = !user
     ? loadGuestOrders().find((o) => String(o.id) === id)
     : undefined;
@@ -111,15 +113,19 @@ export default function OrderDetailPage() {
     queryKey: [
       "order",
       id,
-      user ? "auth" : `guest:${guestRef?.tracking_id ?? ""}`,
+      user ? "auth" : `guest:${guestRef?.id ?? ""}`,
     ],
     enabled: canView,
     retry: false,
-    refetchInterval: showCheckout && qrResult ? 4000 : false,
+    refetchInterval: (query) => {
+      const latest = query.state.data as Order | undefined;
+      const processing =
+        latest?.processing_status === "pending" ||
+        latest?.processing_status === "processing";
+      return processing || (showCheckout && qrResult !== null) ? 4000 : false;
+    },
     queryFn: async () => {
-      const { data } = await api.get<Order>(`/orders/${id}/`, {
-        params: user ? undefined : { tracking_id: guestRef?.tracking_id },
-      });
+      const { data } = await api.get<Order>(`/orders/${id}/`);
       return data;
     },
   });
@@ -173,13 +179,11 @@ export default function OrderDetailPage() {
   });
 
   // The shop asked for changes: replace one file with a corrected version.
-  // Guests post the tracking ID as the ownership proof (multipart body).
+  // Guests rely on the order-scoped cookie for revision uploads and resubmission.
   const reuploadMutation = useMutation({
     mutationFn: async ({ file, upload }: { file: OrderFile; upload: File }) => {
       const body = new FormData();
       body.append("file", upload);
-      if (guestRef?.tracking_id)
-        body.append("tracking_id", guestRef.tracking_id);
       const { data } = await api.post<Order>(
         `/orders/${id}/files/${file.id}/reupload/`,
         body,
@@ -209,10 +213,7 @@ export default function OrderDetailPage() {
   // The server also requires at least one v2+ file, mirrored here for UX.
   const resubmitMutation = useMutation({
     mutationFn: async () => {
-      const { data } = await api.post<Order>(
-        `/orders/${id}/resubmit/`,
-        guestRef?.tracking_id ? { tracking_id: guestRef.tracking_id } : {},
-      );
+      const { data } = await api.post<Order>(`/orders/${id}/resubmit/`, {});
       return data;
     },
     onSuccess: () => {
@@ -227,12 +228,13 @@ export default function OrderDetailPage() {
   // (e.g. the webhook confirmed the payment while we were polling).
   const payable =
     order?.status === "draft" || order?.status === "awaiting_payment";
+  const processingReady = order?.processing_status === "ready";
   useEffect(() => {
-    if (showCheckout && order && !payable) {
+    if (showCheckout && order && (!payable || !processingReady)) {
       setShowCheckout(false);
       setQrResult(null);
     }
-  }, [showCheckout, order, payable]);
+  }, [showCheckout, order, payable, processingReady]);
 
   if (!canView) {
     return (
@@ -300,7 +302,7 @@ export default function OrderDetailPage() {
     );
   }
 
-  const canPay = payable && order.balance_due_peso > 0;
+  const canPay = payable && processingReady && order.balance_due_peso > 0;
   const allowPickup = settingsQuery.data?.allow_pay_on_pickup ?? false;
   const needsRevision = order?.status === "revision_requested";
   // At least one file already replaced (v2+) — mirrors the server rule so
@@ -376,7 +378,9 @@ export default function OrderDetailPage() {
             <Button
               className="w-full"
               onClick={() => resubmitMutation.mutate()}
-              disabled={!hasRevisedFiles || resubmitMutation.isPending}
+              disabled={
+                !hasRevisedFiles || !processingReady || resubmitMutation.isPending
+              }
             >
               {resubmitMutation.isPending && (
                 <Loader2
@@ -388,6 +392,13 @@ export default function OrderDetailPage() {
                 ? "Resubmitting…"
                 : "Submit revised files for review"}
             </Button>
+            {!processingReady && (
+              <p className="text-xs text-orange-700 dark:text-orange-400">
+                {order.processing_status === "failed"
+                  ? "File preparation needs attention before these revisions can be submitted."
+                  : "Your revised files are still being prepared. Submission opens when processing finishes."}
+              </p>
+            )}
             {!hasRevisedFiles && (
               <p className="text-xs text-orange-700 dark:text-orange-400">
                 Replace at least one file (each upload is kept as a new
@@ -428,8 +439,12 @@ export default function OrderDetailPage() {
               — save it or copy it; you&apos;ll need it to follow your order.
             </p>
             <p>
-              Next step: complete your payment (or choose pay upon pickup), then
-              our staff reviews your job before it goes to the printer.
+              Next step:{" "}
+              {order.subtotal === 0
+                ? "your free order is already in our review queue. We'll email you when it's ready for pickup."
+                : processingReady
+                  ? "complete your payment (or choose pay upon pickup), then our staff reviews your job before it goes to the printer."
+                  : "we'll finish preparing your files. Payment opens automatically once processing succeeds."}
             </p>
             <div className="flex flex-wrap gap-2 pt-1">
               <Button size="sm" variant="outline" onClick={copyTrackingId}>
@@ -480,6 +495,11 @@ export default function OrderDetailPage() {
           <StatusBadge status={order.status} display={order.status_display} />
         </div>
       </div>
+
+      <ProcessingStatusBanner
+        status={order.processing_status}
+        errorCode={order.processing_error_code}
+      />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
         {/* On phones this comes first: payment and revisions are the things to act on. */}
@@ -550,6 +570,14 @@ export default function OrderDetailPage() {
                     </p>
                   </div>
                 )}
+
+              {payable && order.balance_due_peso > 0 && !processingReady && (
+                <p className="text-xs text-muted-foreground">
+                  {order.processing_status === "failed"
+                    ? "Payment is paused until file preparation succeeds."
+                    : "Payment opens as soon as file processing finishes."}
+                </p>
+              )}
 
               {canPay && (
                 <Button
@@ -929,7 +957,7 @@ export default function OrderDetailPage() {
                     payment_type: "full",
                   })
                 }
-                disabled={checkoutMutation.isPending}
+                disabled={!canPay || checkoutMutation.isPending}
               >
                 <span className="flex items-center gap-2">
                   {checkoutMutation.isPending &&
@@ -952,7 +980,7 @@ export default function OrderDetailPage() {
                     payment_type: "partial",
                   })
                 }
-                disabled={checkoutMutation.isPending}
+                disabled={!canPay || checkoutMutation.isPending}
               >
                 <span className="flex items-center gap-2">
                   {checkoutMutation.isPending &&
@@ -977,7 +1005,7 @@ export default function OrderDetailPage() {
                     onClick={() =>
                       checkoutMutation.mutate({ method: "pickup" })
                     }
-                    disabled={checkoutMutation.isPending}
+                    disabled={!canPay || checkoutMutation.isPending}
                   >
                     <span className="flex items-center gap-2">
                       {checkoutMutation.isPending &&
@@ -1009,7 +1037,6 @@ export default function OrderDetailPage() {
       <FilePreviewDialog
         file={previewFile}
         orderId={Number(id)}
-        trackingId={guestRef?.tracking_id}
         onClose={() => setPreviewFile(null)}
       />
 

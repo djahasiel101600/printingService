@@ -1,0 +1,6 @@
+Hi {{ first_name }},
+
+Your email is verified. You can now upload printing materials from anywhere, follow every status update, and get an email when your order is ready for pickup.
+
+Place an order: {{ order_url }}
+Browse the catalogue: {{ catalogue_url }}

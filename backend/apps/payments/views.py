@@ -6,20 +6,28 @@ from datetime import datetime, timedelta
 import requests
 from django.conf import settings
 from django.db.models import Count, Q, Sum
-from django.http import HttpResponse
+from django.http import Http404
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import permissions, serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.activitylog.services import log_activity
 from apps.orders.models import Order
-from apps.orders.serializers import OrderSerializer
+from apps.orders.serializers import OrderOwnerSerializer
+from apps.common.access import can_access_order, issue_guest_cookie, verified_guest_order
+from apps.common.metrics import increment_counter
+from apps.common.observability import emit_event
+from apps.common.pagination import paginate
+from apps.common.throttling import CheckoutThrottle
 
 from apps.pricing.views import IsShopAdmin
 
 from .models import Payment, PaymentSettings, SalesEntry
 from .paymongo import PayMongoClient, PayMongoError
-from . import services
+from . import services, webhook
+from .checkout import OrderNotPayable
 
 log = logging.getLogger(__name__)
 
@@ -30,17 +38,8 @@ class CheckoutSerializer(serializers.Serializer):
     payment_type = serializers.ChoiceField(
         choices=[Order.PaymentType.FULL, Order.PaymentType.PARTIAL], required=False,
     )
-
-    def validate_order_id(self, value):
-        order = Order.objects.filter(id=value).first()
-        if not order:
-            raise serializers.ValidationError("Order not found.")
-        user = self.context["request"].user
-        if order.user and order.user != user:
-            raise serializers.ValidationError("You do not have access to this order.")
-        if order.status not in (Order.Status.DRAFT, Order.Status.AWAITING_PAYMENT):
-            raise serializers.ValidationError(f"Order is not payable (status: {order.status}).")
-        return value
+    tracking_id = serializers.CharField(required=False, allow_blank=True)
+    contact = serializers.CharField(required=False, allow_blank=True)
 
     def validate(self, attrs):
         if attrs.get("method", "qrph") == "qrph" and not attrs.get("payment_type"):
@@ -59,23 +58,52 @@ class CheckoutView(APIView):
     or record the customer's choice to pay upon pickup."""
 
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [CheckoutThrottle]
 
     def post(self, request):
         serializer = CheckoutSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
-        order = Order.objects.get(id=serializer.validated_data["order_id"])
+        order = get_object_or_404(Order, id=serializer.validated_data["order_id"])
+        user = request.user if request.user.is_authenticated else None
+        if user:
+            # Staff use the admin payment workflow; customer checkout is owner-only.
+            if order.user_id != user.pk:
+                raise Http404
+        elif not can_access_order(request, order):
+            verified = verified_guest_order(
+                request,
+                str(serializer.validated_data.get("tracking_id") or ""),
+                str(serializer.validated_data.get("contact") or ""),
+            )
+            if verified is None or verified.pk != order.pk:
+                raise Http404
+        if order.status not in (Order.Status.DRAFT, Order.Status.AWAITING_PAYMENT):
+            return Response({"detail": "This order is not payable.", "code": "order_not_payable"},
+                            status=409)
+        if order.processing_status != "ready":
+            return Response({
+                "detail": "Wait for file processing to finish before paying.",
+                "code": "files_processing",
+            }, status=409)
         method = serializer.validated_data.get("method", "qrph")
 
         if method == "pickup":
             try:
                 services.choose_pay_on_pickup(order)
-            except PayMongoError as exc:
-                return Response({"detail": str(exc)}, status=400)
-            return Response({
+            except OrderNotPayable:
+                return Response({"detail": "This order is not payable.",
+                                 "code": "order_not_payable"}, status=409)
+            except PayMongoError:
+                return Response({"detail": "The payment selection could not be saved.",
+                                 "code": "checkout_rejected"}, status=400)
+            response = Response({
                 "method": "pickup",
                 "detail": "Pay upon pickup selected. Pay the balance when you collect your order.",
-                "order": OrderSerializer(order).data,
+                "order": OrderOwnerSerializer(order, context={"request": request}).data,
             }, status=201)
+            if order.user_id is None and user is None:
+                issue_guest_cookie(response, order)
+            return response
 
         # Talking to PayMongo can fail for reasons the customer can act on
         # (method not activated, bad key, amount outside limits) or that they
@@ -83,24 +111,37 @@ class CheckoutView(APIView):
         # readable JSON error instead of an opaque 500.
         try:
             payment = services.create_checkout(order, serializer.validated_data["payment_type"])
+        except OrderNotPayable:
+            return Response({"detail": "This order is not payable.",
+                             "code": "order_not_payable"}, status=409)
         except PayMongoError as exc:
-            # PayMongo itself rejected the request — actionable, answer 400.
+            # Log provider details server-side, but never return raw gateway text.
             log.warning("PayMongo checkout rejected for order %s: %s", order.tracking_id, exc)
-            return Response({"detail": str(exc)}, status=400)
-        except requests.RequestException as exc:
-            log.exception("PayMongo unreachable for order %s", order.tracking_id)
+            unavailable = exc.status_code in (408, 429) or (exc.status_code or 0) >= 500
             return Response(
-                {"detail": f"Could not reach PayMongo to start the payment: {exc}"}, status=503,
+                {
+                    "detail": (
+                        "Could not reach PayMongo. Please try again later."
+                        if unavailable else "PayMongo rejected this checkout. Please try again."
+                    ),
+                    "code": "payment_unavailable" if unavailable else "checkout_rejected",
+                },
+                status=503 if unavailable else 400,
+            )
+        except requests.RequestException as exc:
+            log.warning("PayMongo unreachable for order %s: %s", order.tracking_id, type(exc).__name__)
+            return Response(
+                {"detail": "Could not reach PayMongo. Please try again later.",
+                 "code": "payment_unavailable"}, status=503,
             )
         except Exception as exc:  # noqa: BLE001 - never a bare 500 on the payment path
-            # Belt and braces: a malformed gateway response or a DB hiccup still
-            # has to explain itself rather than become "Server Error (500)".
             log.exception("Unexpected checkout failure for order %s", order.tracking_id)
             return Response(
-                {"detail": f"Checkout failed ({type(exc).__name__}): {exc}"}, status=502,
+                {"detail": "Checkout is temporarily unavailable. Please try again.",
+                 "code": "checkout_unavailable"}, status=502,
             )
 
-        return Response({
+        response = Response({
             "method": "qrph",
             "payment_id": payment.id,
             "amount": payment.amount,
@@ -111,12 +152,20 @@ class CheckoutView(APIView):
             "status": payment.status,
             "mock_mode": settings.PAYMONGO_MOCK_MODE,
         }, status=201)
+        if order.user_id is None and user is None:
+            issue_guest_cookie(response, order)
+        return response
 
 
 class PaymentSettingsView(APIView):
     """Public read / admin write for the shop's payment options."""
 
     permission_classes = [permissions.AllowAny]
+
+    def get_permissions(self):
+        if self.request.method == "PUT":
+            return [permissions.IsAuthenticated(), IsShopAdmin()]
+        return [permissions.AllowAny()]
 
     def get(self, request):
         settings_obj = PaymentSettings.get_solo()
@@ -126,14 +175,29 @@ class PaymentSettingsView(APIView):
         })
 
     def put(self, request):
-        if not (request.user and request.user.is_authenticated and request.user.is_shop_admin):
-            return Response({"detail": "Admin access required."}, status=403)
+        settings_obj = PaymentSettings.get_solo()
+        request_id = str(getattr(request, "request_id", "") or "")
         value = request.data.get("allow_pay_on_pickup")
         if not isinstance(value, bool):
+            log_activity(
+                request.user, "payment_settings.update", object_type="payment_settings",
+                object_id=settings_obj.pk, object_repr="Payment settings",
+                detail="allow_pay_on_pickup must be a boolean.", outcome="failure",
+                changes={"before": {"allow_pay_on_pickup": settings_obj.allow_pay_on_pickup},
+                         "error_code": "invalid_boolean"},
+                request_id=request_id,
+            )
             return Response({"detail": "allow_pay_on_pickup must be a boolean."}, status=400)
-        settings_obj = PaymentSettings.get_solo()
+        before = {"allow_pay_on_pickup": settings_obj.allow_pay_on_pickup}
         settings_obj.allow_pay_on_pickup = value
         settings_obj.save(update_fields=["allow_pay_on_pickup", "updated_at"])
+        log_activity(
+            request.user, "payment_settings.update", object_type="payment_settings",
+            object_id=settings_obj.pk, object_repr="Payment settings",
+            changes={"before": before,
+                     "after": {"allow_pay_on_pickup": settings_obj.allow_pay_on_pickup}},
+            request_id=request_id,
+        )
         return Response({
             "allow_pay_on_pickup": settings_obj.allow_pay_on_pickup,
             "updated_at": settings_obj.updated_at,
@@ -148,32 +212,35 @@ class WebhookView(APIView):
 
     def post(self, request):
         secret = settings.PAYMONGO_WEBHOOK_SECRET
-        if secret:
-            signature = request.headers.get("Paymongo-Signature", "")
-            if not _signature_valid(request.body, signature, secret):
-                return Response({"detail": "Invalid signature"}, status=400)
-        event = request.data.get("data", {})
-        attributes = event.get("attributes", {}) if isinstance(event, dict) else {}
-        event_type = attributes.get("type", "")
-        resource_data = attributes.get("data", {}) if isinstance(attributes, dict) else {}
-        resource = resource_data.get("attributes", {}) if isinstance(resource_data, dict) else {}
-        resource_type = resource_data.get("type", "") if isinstance(resource_data, dict) else ""
-        # `payment.paid` / `payment.failed` point at the payment, which carries
-        # `payment_intent_id`. `qrph.expired` instead points at the Payment
-        # Intent itself, whose resource id *is* the intent id.
-        intent_id = resource.get("payment_intent_id", "")
-        if not intent_id and resource_type == "payment_intent":
-            intent_id = resource.get("id", "")
-
-        payment = Payment.objects.filter(payment_intent_id=intent_id).first()
-        if not payment:
-            return Response({"detail": "Unknown payment intent ignored"}, status=200)
-
-        if event_type == "payment.paid":
-            services.mark_payment_paid(payment, paymongo_payment_id=resource.get("id", ""))
-        elif event_type in ("payment.failed", "qrph.expired"):
-            services.mark_payment_failed(payment, event_type)
-        return HttpResponse(status=200)
+        if not secret:
+            log.error("PayMongo webhook rejected because its verification secret is not configured")
+            increment_counter("printservice_webhook_failures_total")
+            emit_event(
+                "webhook.rejected",
+                level=logging.ERROR,
+                error_code="secret_missing",
+            )
+            return Response({"detail": "Webhook verification is unavailable.",
+                             "code": "webhook_unavailable"}, status=503)
+        signature = request.headers.get("Paymongo-Signature", "")
+        if not _signature_valid(request.body, signature, secret):
+            increment_counter("printservice_webhook_failures_total")
+            emit_event(
+                "webhook.rejected",
+                level=logging.WARNING,
+                error_code="invalid_signature",
+            )
+            return Response({"detail": "Invalid or expired signature.",
+                             "code": "invalid_signature"}, status=400)
+        try:
+            event, created = webhook.receive_webhook(request.data, raw_body=request.body)
+        except webhook.WebhookPayloadConflict:
+            return Response({"detail": "Webhook event identity conflicts with a prior event.",
+                             "code": "webhook_event_conflict"}, status=409)
+        return Response(
+            {"detail": "Webhook received.", "event_id": event.pk, "duplicate": not created},
+            status=200,
+        )
 
 
 class PayMongoTestConnectionView(APIView):
@@ -188,8 +255,12 @@ class PayMongoTestConnectionView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsShopAdmin]
 
     def post(self, request):
-        mock_mode = request.data.get("mock_mode")
-        client = PayMongoClient(mock_mode=mock_mode if mock_mode is not None else None)
+        requested_mock = request.data.get("mock_mode")
+        if settings.PRODUCTION_MODE and requested_mock:
+            return Response({"detail": "Mock mode is not available in production.",
+                             "code": "mock_unavailable"}, status=403)
+        mock_mode = requested_mock if requested_mock is not None else None
+        client = PayMongoClient(mock_mode=mock_mode)
         result = {"mock_mode": client.mock_mode, "tests": {}}
 
         intent = None
@@ -199,15 +270,21 @@ class PayMongoTestConnectionView(APIView):
         try:
             intent = client.create_payment_intent(1000, "Test connection")
             result["tests"]["create_intent"] = {"status": "success", "intent_id": intent.get("id", "")}
-        except Exception as exc:
-            result["tests"]["create_intent"] = {"status": "failed", "error": str(exc)[:300]}
+        except Exception:
+            log.warning("PayMongo create-intent connection test failed", exc_info=True)
+            result["tests"]["create_intent"] = {
+                "status": "failed", "code": "create_intent_failed",
+            }
 
         # Test 2: Create payment method (QR Ph)
         try:
             method = client.create_payment_method(1000, "Test", "test@example.com", "09171234567")
             result["tests"]["create_payment_method"] = {"status": "success", "method_id": method.get("id", "")}
-        except Exception as exc:
-            result["tests"]["create_payment_method"] = {"status": "failed", "error": str(exc)[:300]}
+        except Exception:
+            log.warning("PayMongo payment-method connection test failed", exc_info=True)
+            result["tests"]["create_payment_method"] = {
+                "status": "failed", "code": "create_payment_method_failed",
+            }
 
         # Test 3: Attach — the step that produces the QR image. Checkout used to
         # fail here even when the two tests above passed, so it must be covered.
@@ -224,14 +301,17 @@ class PayMongoTestConnectionView(APIView):
                     "status": "success" if has_qr else "failed",
                     "intent_status": attached.get("status"),
                     "has_qr_image": has_qr,
-                    "error": None if has_qr else "Attach succeeded but returned no QR image URL.",
+                    "code": None if has_qr else "qr_image_missing",
                 }
-            except Exception as exc:
-                result["tests"]["attach_payment_method"] = {"status": "failed", "error": str(exc)[:300]}
+            except Exception:
+                log.warning("PayMongo attach connection test failed", exc_info=True)
+                result["tests"]["attach_payment_method"] = {
+                    "status": "failed", "code": "attach_payment_method_failed",
+                }
         else:
             result["tests"]["attach_payment_method"] = {
                 "status": "skipped",
-                "error": "Skipped: the payment intent or payment method could not be created.",
+                "code": "prerequisite_failed",
             }
 
         all_passed = all(t["status"] == "success" for t in result["tests"].values())
@@ -242,11 +322,15 @@ class PayMongoTestConnectionView(APIView):
 class SimulatePaymentView(APIView):
     """DEV ONLY (mock mode): simulate the payment.paid webhook for a Payment."""
 
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.IsAuthenticated, IsShopAdmin]
 
     def post(self, request):
+        if settings.PRODUCTION_MODE or not settings.PAYMONGO_SIMULATION_ENABLED:
+            return Response({"detail": "Payment simulation is not available.",
+                             "code": "simulation_unavailable"}, status=404)
         if not settings.PAYMONGO_MOCK_MODE:
-            return Response({"detail": "Only available in PayMongo mock mode."}, status=403)
+            return Response({"detail": "Only available in PayMongo mock mode.",
+                             "code": "mock_required"}, status=403)
         payment = Payment.objects.filter(id=request.data.get("payment_id")).first()
         if not payment:
             return Response({"detail": "Payment not found"}, status=404)
@@ -269,8 +353,11 @@ def _signature_valid(body: bytes, signature_header: str, secret: str) -> bool:
     """
     try:
         parts = dict(part.split("=", 1) for part in signature_header.split(",") if "=" in part)
-        timestamp = parts["t"]
-    except (KeyError, ValueError):
+        timestamp = int(parts["t"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    tolerance = int(getattr(settings, "PAYMONGO_WEBHOOK_TOLERANCE_SECONDS", 300))
+    if abs(timezone.now().timestamp() - timestamp) > tolerance:
         return False
     payload = f"{timestamp}.".encode() + body
     expected = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
@@ -297,6 +384,28 @@ class SalesEntrySerializer(serializers.ModelSerializer):
         return obj.amount / 100
 
 
+def _sales_date_range(request):
+    today = timezone.localdate()
+    raw_from = (request.query_params.get("from") or "").strip()
+    raw_to = (request.query_params.get("to") or "").strip()
+    try:
+        date_from = (datetime.strptime(raw_from, "%Y-%m-%d").date()
+                     if raw_from else today - timedelta(days=29))
+        date_to = (datetime.strptime(raw_to, "%Y-%m-%d").date()
+                   if raw_to else today)
+    except ValueError:
+        raise ValueError("Dates must be formatted YYYY-MM-DD.") from None
+    if date_from > date_to:
+        raise ValueError("'from' must not be after 'to'.")
+    if (date_to - date_from).days > 366:
+        raise ValueError("Range is limited to 366 days.")
+    range_start = timezone.make_aware(datetime.combine(date_from, datetime.min.time()))
+    range_end = timezone.make_aware(
+        datetime.combine(date_to + timedelta(days=1), datetime.min.time())
+    )
+    return date_from, date_to, range_start, range_end
+
+
 class SalesDashboardView(APIView):
     """Shop-admin sales overview, read from the append-only SalesEntry ledger.
 
@@ -314,23 +423,13 @@ class SalesDashboardView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsShopAdmin]
 
     def get(self, request):
-        today = timezone.localdate()
-        raw_from = (request.query_params.get("from") or "").strip()
-        raw_to = (request.query_params.get("to") or "").strip()
         try:
-            date_from = (datetime.strptime(raw_from, "%Y-%m-%d").date()
-                         if raw_from else today - timedelta(days=29))
-            date_to = (datetime.strptime(raw_to, "%Y-%m-%d").date()
-                       if raw_to else today)
-        except ValueError:
-            return Response({"detail": "Dates must be formatted YYYY-MM-DD."}, status=400)
-        if date_from > date_to:
-            return Response({"detail": "'from' must not be after 'to'."}, status=400)
-        if (date_to - date_from).days > 366:
-            return Response({"detail": "Range is limited to 366 days."}, status=400)
+            date_from, date_to, range_start, range_end = _sales_date_range(request)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
 
         entries = SalesEntry.objects.filter(
-            occurred_at__date__gte=date_from, occurred_at__date__lte=date_to)
+            occurred_at__gte=range_start, occurred_at__lt=range_end)
         paid = entries.filter(kind=SalesEntry.Kind.PAYMENT)
         refunded = entries.filter(kind=SalesEntry.Kind.REFUND)
         gross = paid.aggregate(total=Sum("amount"))["total"] or 0
@@ -379,5 +478,36 @@ class SalesDashboardView(APIView):
             "paid_orders": paid.values("tracking_id").distinct().count(),
             "methods": methods,
             "daily": daily,
-            "recent": SalesEntrySerializer(entries[:15], many=True).data,
+            "recent": SalesEntrySerializer(
+                entries.order_by("-occurred_at", "-id")[:15], many=True
+            ).data,
         })
+
+
+class SalesEntryListView(APIView):
+    """Paginated append-only ledger for the selected local-date window."""
+
+    permission_classes = [permissions.IsAuthenticated, IsShopAdmin]
+
+    def get(self, request):
+        try:
+            _, _, range_start, range_end = _sales_date_range(request)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
+
+        entries = SalesEntry.objects.filter(
+            occurred_at__gte=range_start, occurred_at__lt=range_end
+        )
+        kind = (request.query_params.get("kind") or "").strip()
+        if kind:
+            if kind not in SalesEntry.Kind.values:
+                return Response({"detail": "Invalid ledger entry kind."}, status=400)
+            entries = entries.filter(kind=kind)
+        method = (request.query_params.get("method") or "").strip()
+        if method:
+            entries = entries.filter(method=method)
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            entries = entries.filter(tracking_id__icontains=search)
+        entries = entries.order_by("-occurred_at", "-id")
+        return paginate(entries, request, SalesEntrySerializer)

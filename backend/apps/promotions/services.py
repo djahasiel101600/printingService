@@ -1,0 +1,422 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from django.db import transaction
+from django.db.models import Q, Sum
+from django.utils import timezone
+
+from apps.orders.models import Order
+
+from .models import OrderPromotion, Promotion, PromotionCode, PromotionEvent, PromotionRedemption
+
+
+class PromotionError(ValueError):
+    def __init__(self, code: str, detail: str):
+        super().__init__(detail)
+        self.code = code
+        self.detail = detail
+
+
+@dataclass
+class PromotionEvaluation:
+    promotion: Promotion
+    code: PromotionCode | None
+    discount_amount: int
+    budget_hold: int
+    snapshot: dict
+
+    def as_dict(self) -> dict:
+        return {
+            "id": self.promotion.pk,
+            "slug": self.promotion.slug,
+            "name": self.promotion.name,
+            "benefit_type": self.promotion.benefit_type,
+            "discount_amount": self.discount_amount,
+            "discount_peso": self.discount_amount / 100,
+            "code": self.code.code if self.code else "",
+        }
+
+
+def record_event(*, promotion, event_type, order=None, user=None, utm=None, metadata=None):
+    utm = utm or {}
+    return PromotionEvent.objects.create(
+        promotion=promotion,
+        order=order,
+        user=user if getattr(user, "is_authenticated", False) else None,
+        event_type=event_type,
+        utm_source=str(utm.get("utm_source", ""))[:80],
+        utm_medium=str(utm.get("utm_medium", ""))[:80],
+        utm_campaign=str(utm.get("utm_campaign", ""))[:120],
+        utm_content=str(utm.get("utm_content", ""))[:120],
+        metadata=metadata or {},
+    )
+
+
+def _customer_email(user=None, supplied="") -> str:
+    email = (supplied or getattr(user, "email", "") or "").strip().lower()
+    return email
+
+
+def _resolve(identifier, code_value: str, *, lock: bool, allow_inactive_code: bool = False):
+    code_value = (code_value or "").strip().upper().replace(" ", "")
+    promotion = None
+    code = None
+    if identifier not in (None, ""):
+        queryset = Promotion.objects.all()
+        if lock:
+            queryset = queryset.select_for_update()
+        if str(identifier).isdigit():
+            promotion = queryset.filter(pk=int(identifier)).first()
+        else:
+            promotion = queryset.filter(slug=str(identifier)).first()
+        if promotion is None:
+            raise PromotionError("promotion_not_found", "This promotion could not be found.")
+    if code_value:
+        code_queryset = PromotionCode.objects.select_for_update() if lock else PromotionCode.objects.all()
+        if not allow_inactive_code:
+            code_queryset = code_queryset.filter(is_active=True)
+        code = code_queryset.filter(code=code_value).first()
+        if code is None:
+            raise PromotionError("invalid_code", "That promotion code is not valid.")
+        if promotion is not None and code.promotion_id != promotion.pk:
+            raise PromotionError("invalid_code", "That code belongs to a different promotion.")
+        promotion = code.promotion
+    if promotion is None:
+        raise PromotionError("promotion_required", "Choose a promotion or enter a valid code.")
+    if lock:
+        promotion = Promotion.objects.select_for_update().get(pk=promotion.pk)
+    return promotion, code
+
+
+def _active_redemptions(promotion: Promotion, *, order=None):
+    rows = promotion.redemptions.filter(status__in=["reserved", "redeemed"])
+    if order is not None:
+        rows = rows.exclude(order=order)
+    return rows
+
+
+def _product_for(*, order=None, product=None):
+    if product is not None:
+        return product
+    if order is not None and order.catalogue_product_id:
+        return order.catalogue_product
+    return None
+
+
+def _quantity_for(*, order=None, product_quantity=None):
+    if product_quantity is not None:
+        return int(product_quantity)
+    return int(order.product_quantity or 0) if order is not None else 0
+
+
+def _budget_hold(promotion: Promotion, order: Order) -> int:
+    if promotion.budget_amount is None:
+        return 0
+    if promotion.benefit_type == Promotion.BenefitType.PERCENTAGE:
+        return promotion.budget_amount
+    if promotion.benefit_type == Promotion.BenefitType.FIXED_AMOUNT:
+        return min(promotion.value, promotion.budget_amount)
+    product = _product_for(order=order)
+    unit_price = (
+        order.product_unit_price_snapshot
+        if order is not None and order.product_unit_price_snapshot is not None
+        else product.price if product is not None else 0
+    )
+    return min(unit_price * promotion.free_quantity, promotion.budget_amount)
+
+
+def _evaluate_locked(
+    promotion: Promotion,
+    code: PromotionCode | None,
+    *,
+    order=None,
+    user=None,
+    customer_email="",
+    gross_subtotal: int | None,
+    product=None,
+    product_quantity=None,
+    existing=False,
+) -> PromotionEvaluation:
+    now = timezone.now()
+    if not existing and not promotion.is_live:
+        raise PromotionError("promotion_inactive", "This promotion is not currently active.")
+    if promotion.requires_code and code is None:
+        raise PromotionError("code_required", "Enter the promotion code to use this offer.")
+    if code is not None and not code.is_active and not existing:
+        raise PromotionError("invalid_code", "That promotion code is not active.")
+    if promotion.requires_email_verified:
+        if user is None or not getattr(user, "is_authenticated", False):
+            raise PromotionError("verification_required", "Sign in with a verified email to use this offer.")
+        if not getattr(user, "email_verified", False):
+            raise PromotionError("verification_required", "Verify your email address before using this offer.")
+
+    product = _product_for(order=order, product=product)
+    quantity = _quantity_for(order=order, product_quantity=product_quantity)
+    if promotion.eligible_product_id and (product is None or product.pk != promotion.eligible_product_id):
+        raise PromotionError("product_not_eligible", "This offer is not valid for that product.")
+    if promotion.eligible_category and (
+        product is None or product.category.casefold() != promotion.eligible_category.casefold()
+    ):
+        raise PromotionError("product_not_eligible", "This offer is not valid for that product category.")
+    if promotion.benefit_type == Promotion.BenefitType.FREE_PRODUCT:
+        if product is None or promotion.free_product_id != product.pk:
+            raise PromotionError("product_not_eligible", "This offer applies only to the featured free product.")
+        if quantity < promotion.free_quantity:
+            raise PromotionError("quantity_not_eligible", "Add the qualifying quantity to use this offer.")
+    if promotion.min_quantity > 1 and quantity < promotion.min_quantity:
+        raise PromotionError("quantity_not_eligible", "The order does not meet the minimum quantity.")
+    if gross_subtotal is not None and gross_subtotal < promotion.min_spend:
+        raise PromotionError("minimum_spend", "The order does not meet the minimum spend for this offer.")
+
+    email = _customer_email(user, customer_email)
+    if not existing:
+        active = _active_redemptions(promotion, order=order)
+        if promotion.total_redemption_limit is not None and active.count() >= promotion.total_redemption_limit:
+            raise PromotionError("promotion_exhausted", "This promotion has reached its redemption limit.")
+        identity = Q(customer_email__iexact=email) if email else Q(pk__in=[])
+        if user is not None and getattr(user, "is_authenticated", False):
+            identity |= Q(customer=user)
+        if promotion.per_customer_limit and active.filter(identity).count() >= promotion.per_customer_limit:
+            raise PromotionError("already_redeemed", "You have already used this promotion.")
+        if code is not None and code.max_redemptions is not None:
+            code_uses = code.redemptions.filter(status__in=["reserved", "redeemed"])
+            if order is not None:
+                code_uses = code_uses.exclude(order=order)
+            if code_uses.count() >= code.max_redemptions:
+                raise PromotionError("code_exhausted", "This code has reached its redemption limit.")
+
+    if gross_subtotal is None:
+        discount = 0
+        hold = _budget_hold(promotion, order)
+    else:
+        gross_subtotal = max(0, int(gross_subtotal))
+        if promotion.benefit_type == Promotion.BenefitType.PERCENTAGE:
+            discount = (gross_subtotal * promotion.value + 50) // 100
+        elif promotion.benefit_type == Promotion.BenefitType.FIXED_AMOUNT:
+            discount = promotion.value
+        else:
+            unit_price = (
+                order.product_unit_price_snapshot
+                if order is not None and order.product_unit_price_snapshot is not None
+                else product.price if product is not None else 0
+            )
+            discount = unit_price * promotion.free_quantity
+        discount = min(discount, gross_subtotal)
+        hold = discount
+
+    if promotion.budget_amount is not None:
+        used = _active_redemptions(promotion, order=order).aggregate(
+            total=Sum("reserved_budget_amount"),
+        )["total"] or 0
+        if used + hold > promotion.budget_amount:
+            raise PromotionError("budget_exhausted", "This promotion no longer has enough budget remaining.")
+
+    snapshot = {
+        "benefit_type": promotion.benefit_type,
+        "value": promotion.value,
+        "free_product_id": promotion.free_product_id,
+        "free_quantity": promotion.free_quantity,
+        "eligible_product_id": promotion.eligible_product_id,
+        "eligible_category": promotion.eligible_category,
+        "min_spend": promotion.min_spend,
+        "min_quantity": promotion.min_quantity,
+        "requires_email_verified": promotion.requires_email_verified,
+    }
+    return PromotionEvaluation(promotion, code, discount, hold, snapshot)
+
+
+def evaluate_promotion(
+    *,
+    identifier=None,
+    code="",
+    order=None,
+    user=None,
+    customer_email="",
+    gross_subtotal=0,
+    product=None,
+    product_quantity=None,
+):
+    if identifier in (None, "") and not code:
+        return None
+    promotion, code_obj = _resolve(identifier, code, lock=False)
+    return _evaluate_locked(
+        promotion,
+        code_obj,
+        order=order,
+        user=user,
+        customer_email=customer_email,
+        gross_subtotal=gross_subtotal,
+        product=product,
+        product_quantity=product_quantity,
+    )
+
+
+def _write_snapshot(order: Order, evaluation: PromotionEvaluation):
+    snapshot, _ = OrderPromotion.objects.update_or_create(
+        order=order,
+        defaults={
+            "promotion": evaluation.promotion,
+            "code": evaluation.code,
+            "name_snapshot": evaluation.promotion.name,
+            "benefit_type_snapshot": evaluation.promotion.benefit_type,
+            "value_snapshot": evaluation.promotion.value,
+            "discount_amount": evaluation.discount_amount,
+            "snapshot": evaluation.snapshot,
+        },
+    )
+    return snapshot
+
+
+def reserve_order_promotion(order: Order, *, gross_subtotal: int | None = None):
+    if order.promotion_request_id is None:
+        return None
+    with transaction.atomic():
+        locked = Order.all_objects.select_for_update().get(pk=order.pk)
+        redemption = PromotionRedemption.objects.filter(order=locked).first()
+        if redemption is not None and redemption.status == PromotionRedemption.Status.RELEASED:
+            raise PromotionError("redemption_released", "This promotion reservation is no longer available.")
+        if redemption is not None and redemption.status == PromotionRedemption.Status.REDEEMED:
+            return redemption
+        code_value = locked.promotion_code_input
+        if redemption is not None and redemption.code_id is not None:
+            code_value = redemption.code.code
+        promotion, code = _resolve(
+            locked.promotion_request_id,
+            code_value,
+            lock=True,
+            allow_inactive_code=redemption is not None,
+        )
+        evaluation = _evaluate_locked(
+            promotion,
+            code,
+            order=locked,
+            user=locked.user,
+            customer_email=locked.contact_email,
+            gross_subtotal=gross_subtotal,
+            existing=redemption is not None,
+        )
+        if redemption is None:
+            redemption = PromotionRedemption.objects.create(
+                promotion=promotion,
+                code=code,
+                order=locked,
+                customer=locked.user,
+                customer_email=_customer_email(locked.user, locked.contact_email),
+                status=PromotionRedemption.Status.RESERVED,
+                discount_amount=evaluation.discount_amount,
+                reserved_budget_amount=evaluation.budget_hold,
+            )
+            record_event(
+                promotion=promotion,
+                event_type=PromotionEvent.EventType.RESERVED,
+                order=locked,
+                user=locked.user,
+            )
+        else:
+            redemption.discount_amount = evaluation.discount_amount
+            redemption.reserved_budget_amount = max(
+                redemption.reserved_budget_amount,
+                evaluation.budget_hold,
+            ) if evaluation.discount_amount else redemption.reserved_budget_amount
+            redemption.save(update_fields=["discount_amount", "reserved_budget_amount"])
+        _write_snapshot(locked, evaluation)
+        locked.refresh_from_db()
+        return redemption
+
+
+def finalize_order_promotion(order: Order, *, gross_subtotal: int):
+    try:
+        return reserve_order_promotion(order, gross_subtotal=gross_subtotal)
+    except PromotionError:
+        release_order_promotion(order, reason="Promotion could not be applied after file processing.")
+        raise
+
+
+def mark_order_promotion_redeemed(order: Order):
+    redemption = PromotionRedemption.objects.filter(order=order).first()
+    if redemption is None or redemption.status != PromotionRedemption.Status.RESERVED:
+        return redemption
+    with transaction.atomic():
+        redemption = PromotionRedemption.objects.select_for_update().get(pk=redemption.pk)
+        if redemption.status != PromotionRedemption.Status.RESERVED:
+            return redemption
+        redemption.status = PromotionRedemption.Status.REDEEMED
+        redemption.redeemed_at = timezone.now()
+        redemption.save(update_fields=["status", "redeemed_at"])
+        record_event(
+            promotion=redemption.promotion,
+            event_type=PromotionEvent.EventType.REDEEMED,
+            order=order,
+            user=order.user,
+        )
+    return redemption
+
+
+def release_order_promotion(order: Order, *, reason: str):
+    redemption = PromotionRedemption.objects.filter(order=order).first()
+    if redemption is None or redemption.status == PromotionRedemption.Status.RELEASED:
+        return redemption
+    with transaction.atomic():
+        redemption = PromotionRedemption.objects.select_for_update().get(pk=redemption.pk)
+        if redemption.status == PromotionRedemption.Status.RELEASED:
+            return redemption
+        redemption.status = PromotionRedemption.Status.RELEASED
+        redemption.released_at = timezone.now()
+        redemption.release_reason = reason[:255]
+        redemption.save(update_fields=["status", "released_at", "release_reason"])
+        record_event(
+            promotion=redemption.promotion,
+            event_type=PromotionEvent.EventType.RELEASED,
+            order=order,
+            user=order.user,
+            metadata={"reason": redemption.release_reason},
+        )
+    return redemption
+
+
+def apply_snapshotted_promotions(order: Order, gross_subtotal: int) -> tuple[int, list[dict]]:
+    remaining = max(0, int(gross_subtotal))
+    lines = []
+    for snapshot in order.promotions.all():
+        applied = min(snapshot.discount_amount, remaining)
+        remaining -= applied
+        lines.append({
+            "label": f"Promotion: {snapshot.name_snapshot}",
+            "kind": "promotion",
+            "pages": None,
+            "copies": None,
+            "sides": None,
+            "color_mode": None,
+            "quantity": None,
+            "unit_label": None,
+            "product_id": None,
+            "unit_price": -applied,
+            "unit_price_peso": -applied / 100,
+            "amount": -applied,
+            "amount_peso": -applied / 100,
+            "promotion_id": snapshot.promotion_id,
+            "promotion_slug": snapshot.promotion.slug,
+        })
+    return gross_subtotal - remaining, lines
+
+
+def promotion_line(evaluation: PromotionEvaluation) -> dict:
+    amount = -evaluation.discount_amount
+    return {
+        "label": f"Promotion: {evaluation.promotion.name}",
+        "kind": "promotion",
+        "pages": None,
+        "copies": None,
+        "sides": None,
+        "color_mode": None,
+        "quantity": None,
+        "unit_label": None,
+        "product_id": None,
+        "unit_price": amount,
+        "unit_price_peso": amount / 100,
+        "amount": amount,
+        "amount_peso": amount / 100,
+        "promotion_id": evaluation.promotion.pk,
+        "promotion_slug": evaluation.promotion.slug,
+    }

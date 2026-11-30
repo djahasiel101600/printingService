@@ -2,14 +2,19 @@
 auth token, devices/info, capability/{printMode}, capability/default,
 POST /printing/jobs, file upload to uploadUri, jobs/{id}/print,
 jobs/{id}/cancel, and GET jobs/{id} status. Bearer device token + x-api-key
-on every call. EPSON_MOCK_MODE swaps in an in-memory simulator so the full
-order lifecycle works without real Epson credentials.
+on every call. EPSON_MOCK_MODE swaps in a shared cache/Redis-backed
+simulator so the full order lifecycle works without real Epson credentials.
 """
 from __future__ import annotations
 
+import json
 import logging
+import re
+import threading
 import uuid
-from dataclasses import dataclass, field
+import weakref
+from contextlib import contextmanager
+from dataclasses import dataclass
 from io import BytesIO
 
 import requests
@@ -21,10 +26,19 @@ log = logging.getLogger(__name__)
 
 TOKEN_CACHE_KEY = "epson:device-token"
 APP_TOKEN_CACHE_KEY = "epson:application-token"
+DEVICE_TOKEN_LOCK_KEY = "epson:device-token:refresh-lock"
+APP_TOKEN_LOCK_KEY = "epson:application-token:refresh-lock"
+_LOCAL_LOCKS = weakref.WeakValueDictionary()
+_LOCAL_LOCKS_GUARD = threading.Lock()
 
 
 class EpsonError(Exception):
-    """Raised when the Epson Connect API returns an error."""
+    """Raised when the Epson Connect API returns a safe, classified error."""
+
+    def __init__(self, message: str, *, status_code: int | None = None, code: str = ""):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code[:64]
 
 
 @dataclass
@@ -42,21 +56,82 @@ class EpsonJobStatus:
     update_date: str = ""
 
 
-@dataclass
-class _MockState:
-    jobs: dict = field(default_factory=dict)
+def _mock_job_key(job_id: str) -> str:
+    return f"{settings.EPSON_MOCK_NAMESPACE}:{job_id}"
 
-    def advance(self, job_id: str) -> str:
-        """Move a mock job one step further along a realistic lifecycle."""
-        path = ["created", "pending", "processing", "completed"]
-        job = self.jobs.get(job_id)
+
+def _mock_index_key() -> str:
+    return f"{settings.EPSON_MOCK_NAMESPACE}:index"
+
+
+def _mock_read_job(job_id: str) -> dict | None:
+    payload = cache.get(_mock_job_key(job_id))
+    return json.loads(payload) if payload else None
+
+
+def _mock_write_job(job_id: str, job: dict) -> None:
+    cache.set(
+        _mock_job_key(job_id), json.dumps(job),
+        timeout=settings.EPSON_MOCK_TTL_SECONDS,
+    )
+
+
+def _mock_store_job(job_id: str, job: dict) -> None:
+    _mock_write_job(job_id, job)
+    with _cache_lock(f"{settings.EPSON_MOCK_NAMESPACE}:index-lock"):
+        job_ids = cache.get(_mock_index_key(), [])
+        if job_id not in job_ids:
+            job_ids.append(job_id)
+            cache.set(
+                _mock_index_key(), job_ids,
+                timeout=settings.EPSON_MOCK_TTL_SECONDS,
+            )
+
+
+def _mock_advance(job_id: str) -> str:
+    """Move a shared mock job one step through the documented lifecycle."""
+    path = ["created", "pending", "processing", "completed"]
+    with _cache_lock(f"{settings.EPSON_MOCK_NAMESPACE}:lock:{job_id}"):
+        job = _mock_read_job(job_id)
         if not job:
             return "created"
         current = job["status"]
         if current in path:
-            idx = min(path.index(current) + 1, len(path) - 1)
-            job["status"] = path[idx]
+            job["status"] = path[min(path.index(current) + 1, len(path) - 1)]
+            _mock_write_job(job_id, job)
         return job["status"]
+
+
+class _MockJobMapping:
+    """Small compatibility view over the mock-only Redis/cache namespace."""
+
+    def get(self, job_id: str, default=None):
+        return _mock_read_job(job_id) or default
+
+    def __getitem__(self, job_id: str) -> dict:
+        job = _mock_read_job(job_id)
+        if job is None:
+            raise KeyError(job_id)
+        return job
+
+    def __setitem__(self, job_id: str, job: dict) -> None:
+        _mock_store_job(job_id, job)
+
+    def __contains__(self, job_id: str) -> bool:
+        return _mock_read_job(job_id) is not None
+
+    def __iter__(self):
+        return iter(cache.get(_mock_index_key(), []))
+
+    def __len__(self) -> int:
+        return len(cache.get(_mock_index_key(), []))
+
+
+class _MockState:
+    jobs = _MockJobMapping()
+
+    def advance(self, job_id: str) -> str:
+        return _mock_advance(job_id)
 
 
 _mock_state = _MockState()
@@ -64,6 +139,50 @@ _mock_state = _MockState()
 
 def get_mock_state() -> _MockState:
     return _mock_state
+
+
+@contextmanager
+def _cache_lock(key: str):
+    """Serialize short coordination state across all Django/Celery workers."""
+    timeout = int(getattr(settings, "EPSON_TOKEN_LOCK_SECONDS", 30))
+    try:
+        lock = cache.lock(key, timeout=timeout, blocking_timeout=timeout + 5)
+    except (AttributeError, NotImplementedError):
+        # LocMemCache (local development/tests) has no distributed lock API.
+        # Production uses RedisCache.lock; this fallback only serializes threads
+        # inside one process and never substitutes for Redis across workers.
+        with _LOCAL_LOCKS_GUARD:
+            lock = _LOCAL_LOCKS.setdefault(key, threading.Lock())
+        acquired = lock.acquire(timeout=timeout + 5)
+        if not acquired:
+            raise EpsonError("Printer coordination is busy; retry shortly.", code="printer_lock_timeout")
+        try:
+            yield
+        finally:
+            lock.release()
+        return
+    if not lock.acquire():
+        raise EpsonError("Printer coordination is busy; retry shortly.", code="printer_lock_timeout")
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+def _response_error(response, fallback: str) -> EpsonError:
+    """Keep provider detail bounded and never copy token-bearing response bodies."""
+    code = ""
+    try:
+        payload = response.json()
+        raw_code = payload.get("error") or payload.get("errorCode") or ""
+        code = re.sub(r"[^A-Za-z0-9_.:-]", "_", str(raw_code))[:64]
+    except (ValueError, AttributeError):
+        pass
+    return EpsonError(
+        f"{fallback} ({response.status_code})",
+        status_code=response.status_code,
+        code=code,
+    )
 
 
 class EpsonClient:
@@ -140,7 +259,7 @@ class EpsonClient:
             timeout=30,
         )
         if response.status_code != 200:
-            raise EpsonError(f"Code exchange failed ({response.status_code}): {response.text[:300]}")
+            raise _response_error(response, "Code exchange failed")
         return response.json()
 
     # -------------------------------------------------- device-token storage
@@ -195,37 +314,43 @@ class EpsonClient:
         )
 
     def get_device_token(self, force_refresh: bool = False) -> str:
-        """Fetch (and cache) a device access token from the auth server."""
+        """Fetch and cache a device token, serializing rotating-token redemption."""
         if self.mock_mode:
             return "mock-device-token"
         cached = cache.get(TOKEN_CACHE_KEY)
         if cached and not force_refresh:
             return cached
         auth = (settings.EPSON_CLIENT_ID, settings.EPSON_CLIENT_SECRET) if settings.EPSON_CLIENT_ID else None
-        response = self.session.post(
-            f"{self.auth_base}/auth/token",
-            data=self._token_payload(),
-            auth=auth,
-            headers={"x-api-key": settings.EPSON_API_KEY} if settings.EPSON_API_KEY else {},
-            timeout=30,
-        )
-        if response.status_code != 200:
-            raise EpsonError(f"Device token request failed ({response.status_code}): {response.text[:300]}")
-        payload = response.json()
-        token = payload.get("access_token")
-        if not token:
-            raise EpsonError("Device token response missing access_token")
-        expires_in = int(payload.get("expires_in", 3600))
-        cache.set(TOKEN_CACHE_KEY, token, timeout=max(60, expires_in - 300))
-        if payload.get("refresh_token"):
-            # Epson rotates the refresh token on every redemption; persist it so a
-            # restart never falls back to a stale value in the environment.
-            try:
-                self.save_refresh_token(payload["refresh_token"])
-            except Exception:  # noqa: BLE001 - never lose a working token over this
-                log.warning("Could not persist the rotated Epson refresh token", exc_info=True)
-            cache.set(f"{TOKEN_CACHE_KEY}:refresh", payload["refresh_token"], timeout=60 * 60 * 24 * 29)
-        return token
+        with _cache_lock(DEVICE_TOKEN_LOCK_KEY):
+            # Concurrent 401 retries all observe the same rejected token. If a
+            # waiter now sees a different token, another worker already redeemed
+            # the rotating refresh token and this worker must reuse that result.
+            current = cache.get(TOKEN_CACHE_KEY)
+            if current and (not force_refresh or current != cached):
+                return current
+            response = self.session.post(
+                f"{self.auth_base}/auth/token",
+                data=self._token_payload(),
+                auth=auth,
+                headers={"x-api-key": settings.EPSON_API_KEY} if settings.EPSON_API_KEY else {},
+                timeout=30,
+            )
+            if response.status_code != 200:
+                raise _response_error(response, "Device token request failed")
+            payload = response.json()
+            token = payload.get("access_token")
+            if not token:
+                raise EpsonError("Device token response missing access_token")
+            expires_in = int(payload.get("expires_in", 3600))
+            cache.set(TOKEN_CACHE_KEY, token, timeout=max(60, expires_in - 300))
+            if payload.get("refresh_token"):
+                # Epson rotates the refresh token on every redemption; persist it
+                # encrypted in the database. Never mirror it into a plaintext cache.
+                try:
+                    self.save_refresh_token(payload["refresh_token"])
+                except Exception:  # noqa: BLE001 - never lose a working token over this
+                    log.warning("Could not persist the rotated Epson refresh token", exc_info=True)
+            return token
 
     def get_application_token(self, force_refresh: bool = False) -> str:
         """Application token via the client-credentials grant (non-device APIs)."""
@@ -234,19 +359,23 @@ class EpsonClient:
         cached = cache.get(APP_TOKEN_CACHE_KEY)
         if cached and not force_refresh:
             return cached
-        response = self.session.post(
-            f"{self.auth_base}/auth/token",
-            data={"grant_type": "client_credentials"},
-            auth=(settings.EPSON_CLIENT_ID, settings.EPSON_CLIENT_SECRET),
-            headers={"x-api-key": settings.EPSON_API_KEY} if settings.EPSON_API_KEY else {},
-            timeout=30,
-        )
-        if response.status_code != 200:
-            raise EpsonError(f"Application token request failed ({response.status_code}): {response.text[:300]}")
-        payload = response.json()
-        token = payload["access_token"]
-        cache.set(APP_TOKEN_CACHE_KEY, token, timeout=max(60, int(payload.get("expires_in", 3600)) - 300))
-        return token
+        with _cache_lock(APP_TOKEN_LOCK_KEY):
+            current = cache.get(APP_TOKEN_CACHE_KEY)
+            if current and (not force_refresh or current != cached):
+                return current
+            response = self.session.post(
+                f"{self.auth_base}/auth/token",
+                data={"grant_type": "client_credentials"},
+                auth=(settings.EPSON_CLIENT_ID, settings.EPSON_CLIENT_SECRET),
+                headers={"x-api-key": settings.EPSON_API_KEY} if settings.EPSON_API_KEY else {},
+                timeout=30,
+            )
+            if response.status_code != 200:
+                raise _response_error(response, "Application token request failed")
+            payload = response.json()
+            token = payload["access_token"]
+            cache.set(APP_TOKEN_CACHE_KEY, token, timeout=max(60, int(payload.get("expires_in", 3600)) - 300))
+            return token
 
     # -------------------------------------------------------------- plumbing
     def _headers(self, token: str, content_type: str | None = None) -> dict:
@@ -272,7 +401,7 @@ class EpsonClient:
                 json=json_body, timeout=60,
             )
         if response.status_code >= 400:
-            raise EpsonError(f"{method} {path} failed ({response.status_code}): {response.text[:300]}")
+            raise _response_error(response, f"{method} {path} failed")
         return response.json() if response.content else {}
 
     # ------------------------------------------------------------- endpoints
@@ -306,7 +435,7 @@ class EpsonClient:
         body = {"jobName": job_name[:256], "printMode": print_mode, "printSettings": print_settings}
         if self.mock_mode:
             job_id = uuid.uuid4().hex
-            _mock_state.jobs[job_id] = {"status": "created", "name": job_name}
+            _mock_store_job(job_id, {"status": "created", "name": job_name})
             return EpsonJobResult(job_id=job_id, upload_uri=f"{self.upload_base}/data?Key=mock-{job_id}")
         data = self._request("POST", "/printing/jobs", json_body=body)
         return EpsonJobResult(job_id=data["jobId"], upload_uri=data["uploadUri"])
@@ -402,9 +531,12 @@ class EpsonClient:
         separator = "&" if "?" in upload_uri else "?"
         url = f"{upload_uri}{separator}File=1.{extension}"
         headers = {"Content-Type": self.UPLOAD_CONTENT_TYPES[extension]}
-        response = self.session.post(url, data=prepared, headers=headers, timeout=300)
+        response = self.session.post(
+            url, data=prepared, headers=headers,
+            timeout=int(getattr(settings, "EPSON_UPLOAD_TIMEOUT_SECONDS", 300)),
+        )
         if response.status_code >= 400:
-            raise EpsonError(f"File upload failed ({response.status_code}): {response.text[:300]}")
+            raise _response_error(response, "File upload failed")
 
     def execute_job(self, job_id: str) -> None:
         """POST /printing/jobs/{jobId}/print — release the job to the printer."""
@@ -414,32 +546,37 @@ class EpsonClient:
         try:
             self._request("POST", f"/printing/jobs/{job_id}/print")
         except EpsonError as exc:
-            if "invalid_print_data" in str(exc):
+            if exc.code == "invalid_print_data" or "invalid_print_data" in str(exc):
                 # Surface the spec's plain-language meaning instead of the raw
                 # error string in the order's status history.
                 raise EpsonError(
                     f"{exc} — the printer rejected the uploaded file "
                     '(Epson: "The uploaded file is incorrect"). Check the file '
-                    "format (PDF, JPG or PNG) and reprint."
+                    "format (PDF, JPG or PNG) and reprint.",
+                    status_code=exc.status_code,
+                    code=exc.code,
                 ) from exc
             raise
 
     def cancel_job(self, job_id: str) -> None:
         if self.mock_mode:
-            if job_id in _mock_state.jobs:
-                _mock_state.jobs[job_id]["status"] = "canceled"
+            with _cache_lock(f"{settings.EPSON_MOCK_NAMESPACE}:lock:{job_id}"):
+                job = _mock_read_job(job_id)
+                if job:
+                    job["status"] = "canceled"
+                    _mock_write_job(job_id, job)
             return
         self._request("POST", f"/printing/jobs/{job_id}/cancel")
 
     def get_job_status(self, job_id: str) -> EpsonJobStatus:
         """GET /printing/jobs/{jobId} — poll the job lifecycle."""
         if self.mock_mode:
-            job = _mock_state.jobs.get(job_id)
+            job = _mock_read_job(job_id)
             if not job:
-                raise EpsonError("job_not_found")
+                raise EpsonError("job_not_found", code="job_not_found")
             status = job["status"]
             if status in ("created", "pending", "processing"):
-                status = _mock_state.advance(job_id)
+                status = _mock_advance(job_id)
             return EpsonJobStatus(status=status, job_name=job.get("name", ""), total_pages=0)
         data = self._request("GET", f"/printing/jobs/{job_id}")
         return EpsonJobStatus(

@@ -14,12 +14,21 @@ __pycache__/
 .env.*
 # ...but keep the committed templates so they ship with the repo.
 !**/.env.example
+!**/.env.*.example
 
 # Build outputs
 dist/
 build/
 .next/
 out/
+
+# Uploaded and processed order files
+/backend/media/
+/backend/staging/
+
+# Local tool caches and incremental build metadata
+.vite/
+*.tsbuildinfo
 
 # Logs
 *.log

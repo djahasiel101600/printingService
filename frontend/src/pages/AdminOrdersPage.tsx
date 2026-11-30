@@ -39,7 +39,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/components/auth";
 import { api, apiErrorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import type { Order } from "@/lib/types";
+import type { AdminOrderListItem, Order, Paginated } from "@/lib/types";
 
 const ADMIN_STATUSES = [
   { value: "", label: "All" },
@@ -64,17 +64,17 @@ const NEEDS_ACTION = new Set([
 
 type Flag = { text: string; tone: "urgent" | "info" };
 
-function canCompleteCatalogueInHouse(order: Order): boolean {
+function canCompleteCatalogueInHouse(order: AdminOrderListItem): boolean {
   return (
     order.order_mode === "catalogue" &&
     order.status === "pending_review" &&
     order.files.length > 0 &&
-    order.files.every((file) => file.replaced_by_admin && file.final_file)
+    order.files.every((file) => file.replaced_by_admin && file.has_final_file)
   );
 }
 
 /** Things an admin should notice before opening an order. */
-function attentionFor(order: Order): Flag[] {
+function attentionFor(order: AdminOrderListItem): Flag[] {
   const flags: Flag[] = [];
   if (order.status === "print_cancelled")
     flags.push({ text: "Printer cancelled — reprint needed", tone: "urgent" });
@@ -135,11 +135,11 @@ function OrderCard({
   completionPending,
   onCompleteInHouse,
 }: {
-  order: Order;
+  order: AdminOrderListItem;
   isShopAdmin: boolean;
   canCompleteInHouse: boolean;
   completionPending: boolean;
-  onCompleteInHouse: (order: Order) => void;
+  onCompleteInHouse: (order: AdminOrderListItem) => void;
 }) {
   const flags = attentionFor(order);
   const hasUrgent = flags.some((f) => f.tone === "urgent");
@@ -304,13 +304,18 @@ export default function AdminOrdersPage() {
   const [tab, setTab] = useState("");
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  const [inHouseOrder, setInHouseOrder] = useState<Order | null>(null);
+  const [page, setPage] = useState(1);
+  const [inHouseOrder, setInHouseOrder] = useState<AdminOrderListItem | null>(null);
 
   // Debounced search so typing doesn't fire a request per keystroke.
   useEffect(() => {
     const handle = setTimeout(() => setSearch(searchInput.trim()), 350);
     return () => clearTimeout(handle);
   }, [searchInput]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [tab, search]);
 
   // Press "/" anywhere (outside a text field) to jump to search.
   useEffect(() => {
@@ -352,15 +357,17 @@ export default function AdminOrdersPage() {
     isError,
     refetch,
   } = useQuery({
-    queryKey: ["admin-orders", tab, search],
+    queryKey: ["admin-orders", tab, search, page],
     // Keep showing the previous list while a new tab/search loads, so the page doesn't flash.
     placeholderData: keepPreviousData,
     queryFn: async () => {
       const params = new URLSearchParams();
       if (tab) params.set("status", tab);
       if (search) params.set("search", search);
+      params.set("page", String(page));
+      params.set("page_size", "25");
       const qs = params.toString();
-      const { data } = await api.get<Order[]>(
+      const { data } = await api.get<Paginated<AdminOrderListItem>>(
         `/admin/orders/${qs ? `?${qs}` : ""}`,
       );
       return data;
@@ -397,6 +404,7 @@ export default function AdminOrdersPage() {
 
   const activeLabel =
     ADMIN_STATUSES.find((s) => s.value === tab)?.label ?? "All";
+  const orderResults = orders?.results ?? [];
   const isRefreshing = isFetching && !isLoading;
   const isTyping = searchInput.trim() !== search;
   const hasFilters = Boolean(search || tab);
@@ -420,9 +428,9 @@ export default function AdminOrdersPage() {
             {orders ? (
               <>
                 <span className="font-medium tabular-nums text-foreground">
-                  {orders.length}
+                  {orders.count}
                 </span>
-                &nbsp;{orders.length === 1 ? "order" : "orders"}
+                &nbsp;{orders.count === 1 ? "order" : "orders"}
                 <span aria-hidden className="mx-1.5">
                   ·
                 </span>
@@ -647,14 +655,14 @@ export default function AdminOrdersPage() {
             </Button>
           </CardContent>
         </Card>
-      ) : orders && orders.length > 0 ? (
+      ) : orders && orderResults.length > 0 ? (
         <ul
           className={cn(
             "space-y-3 transition-opacity motion-reduce:transition-none",
             isRefreshing && "opacity-60",
           )}
         >
-          {orders.map((order) => (
+          {orderResults.map((order) => (
             <li key={order.id}>
               <OrderCard
                 order={order}
@@ -714,6 +722,35 @@ export default function AdminOrdersPage() {
             </div>
           </CardContent>
         </Card>
+      )}
+
+      {orders && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-muted-foreground">
+            {orders.count} order{orders.count === 1 ? "" : "s"}
+          </p>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!orders.previous || isFetching}
+              onClick={() => setPage((current) => Math.max(1, current - 1))}
+            >
+              Previous
+            </Button>
+            <span className="text-xs text-muted-foreground">
+              Page {page} of {Math.max(1, Math.ceil(orders.count / 25))}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!orders.next || isFetching}
+              onClick={() => setPage((current) => current + 1)}
+            >
+              Next
+            </Button>
+          </div>
+        </div>
       )}
 
       <Dialog

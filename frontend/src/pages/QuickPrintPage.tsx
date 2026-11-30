@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronUp,
   FileText,
+  Loader2,
   Minus,
   Plus,
   QrCode,
@@ -25,6 +26,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/components/auth";
 import SpecFields, { DEFAULT_SPEC } from "@/components/SpecFields";
 import QuoteBreakdown from "@/components/QuoteBreakdown";
+import { ProcessingStatusBanner } from "@/components/OrderStatusBanner";
 import { GuestDetailsCard, type GuestMethod } from "@/pages/NewOrderPage";
 import { api, apiErrorMessage, saveGuestOrder } from "@/lib/api";
 import { colorModeLabel, formatBytes, paperSizeLabel, qualityLabel } from "@/lib/constants";
@@ -74,7 +76,9 @@ export default function QuickPrintPage() {
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
   const [qrResult, setQrResult] = useState<CheckoutResponse | null>(null);
   const [checkoutFailed, setCheckoutFailed] = useState(false);
+  const [pickupConfirmed, setPickupConfirmed] = useState(false);
   const [paid, setPaid] = useState(false);
+  const checkoutStartedFor = useRef<number | null>(null);
 
   const capabilitiesQuery = useQuery({
     queryKey: ["capabilities"],
@@ -183,16 +187,20 @@ export default function QuickPrintPage() {
         method: paymentChoice === "pickup" ? "pickup" : "qrph",
       };
       if (paymentChoice !== "pickup") payload.payment_type = paymentChoice;
+      if (!user) {
+        payload.tracking_id = order.tracking_id;
+        payload.contact = guestValue.trim();
+      }
       const { data } = await api.post<CheckoutResponse>("/payments/checkout/", payload);
       return data;
     },
   });
 
   /**
-   * Create the order, then take payment. The guest ref is saved to
-   * localStorage BEFORE checkout so a failed checkout can never orphan the
-   * order — the customer still finds it under My Orders / Order detail,
-   * which has its own retry-payment path.
+   * Create the order and persist the guest ref before any asynchronous work.
+   * Checkout starts only after polling reports that processing is ready, so a
+   * failed checkout can never orphan the order and an unfinished order cannot
+   * take payment.
    */
   async function placeOrder() {
     if (paymentChoice === "pickup") {
@@ -219,33 +227,55 @@ export default function QuickPrintPage() {
         created_at: order.created_at,
       });
     }
-    try {
-      const checkout = await checkoutMutation.mutateAsync(order);
-      if (checkout.method === "qrph") setQrResult(checkout);
-      // pickup: backend moved the order straight to pending_review.
-    } catch (err) {
-      setCheckoutFailed(true);
-      toast.error(apiErrorMessage(err));
-    }
   }
 
   // ------------------------------------------------ confirmation: polling
   const statusQuery = useQuery({
     queryKey: ["order", String(createdOrder?.id ?? 0), user ? "auth" : `guest:${createdOrder?.tracking_id ?? ""}`],
-    enabled: Boolean(createdOrder && qrResult) && !paid,
+    enabled: Boolean(createdOrder) && !paid && !pickupConfirmed,
     retry: false,
-    refetchInterval: 4000,
+    refetchInterval: (query) => {
+      const latest = (query.state.data as Order | undefined) ?? createdOrder;
+      const processing =
+        latest?.processing_status === "pending" ||
+        latest?.processing_status === "processing";
+      return processing || (qrResult !== null && !paid) ? 4000 : false;
+    },
     queryFn: async () => {
-      const { data } = await api.get<Order>(`/orders/${createdOrder!.id}/`, {
-        params: user ? undefined : { tracking_id: createdOrder!.tracking_id },
-      });
+      const { data } = await api.get<Order>(`/orders/${createdOrder!.id}/`);
       return data;
     },
   });
+  const latestOrder = statusQuery.data ?? createdOrder;
+
   useEffect(() => {
+    if (!createdOrder || !latestOrder || latestOrder.processing_status !== "ready") return;
+    if (
+      checkoutStartedFor.current === createdOrder.id ||
+      checkoutFailed ||
+      pickupConfirmed
+    ) return;
+
+    // The ref makes the transition idempotent across refetches and effect
+    // re-runs; the server's checkout idempotency remains the final guard.
+    checkoutStartedFor.current = createdOrder.id;
+    checkoutMutation
+      .mutateAsync(latestOrder)
+      .then((checkout) => {
+        if (checkout.method === "qrph") setQrResult(checkout);
+        else setPickupConfirmed(true);
+      })
+      .catch((err) => {
+        setCheckoutFailed(true);
+        toast.error(apiErrorMessage(err));
+      });
+  }, [checkoutFailed, checkoutMutation, createdOrder, latestOrder, pickupConfirmed]);
+
+  useEffect(() => {
+    if (!qrResult) return;
     const status = statusQuery.data?.status;
     if (status && status !== "draft" && status !== "awaiting_payment") setPaid(true);
-  }, [statusQuery.data]);
+  }, [qrResult, statusQuery.data]);
 
   const simulateMutation = useMutation({
     mutationFn: async (paymentId: number) =>
@@ -327,7 +357,9 @@ export default function QuickPrintPage() {
     setCreatedOrder(null);
     setQrResult(null);
     setCheckoutFailed(false);
+    setPickupConfirmed(false);
     setPaid(false);
+    checkoutStartedFor.current = null;
     setAdvancedOpen(false);
   }
 
@@ -339,6 +371,7 @@ export default function QuickPrintPage() {
   // ------------------------------------------------- confirmation screen
   if (createdOrder) {
     const orderLink = `/orders/${createdOrder.id}`;
+    const currentOrder = statusQuery.data ?? createdOrder;
     if (paid) {
       return (
         <div className="mx-auto max-w-lg">
@@ -361,6 +394,25 @@ export default function QuickPrintPage() {
               </div>
             </CardContent>
           </Card>
+        </div>
+      );
+    }
+
+    if (currentOrder.processing_status === "failed") {
+      return (
+        <div className="mx-auto max-w-lg space-y-3">
+          <ProcessingStatusBanner
+            status={currentOrder.processing_status}
+            errorCode={currentOrder.processing_error_code}
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button asChild>
+              <Link to={orderLink}>Open order details</Link>
+            </Button>
+            <Button asChild variant="outline">
+              <Link to="/q" onClick={resetWizard}>Start over</Link>
+            </Button>
+          </div>
         </div>
       );
     }
@@ -388,6 +440,39 @@ export default function QuickPrintPage() {
               </div>
             </CardContent>
           </Card>
+        </div>
+      );
+    }
+
+    if (currentOrder.processing_status !== "ready" || checkoutMutation.isPending) {
+      return (
+        <div className="mx-auto max-w-lg space-y-3">
+          <ProcessingStatusBanner
+            status={currentOrder.processing_status}
+            errorCode={currentOrder.processing_error_code}
+            refreshError={statusQuery.isError}
+            onRetry={() => {
+              void statusQuery.refetch();
+            }}
+          />
+          {checkoutMutation.isPending && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                  Starting payment…
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p className="text-sm text-muted-foreground">
+                  Your files are ready. We&apos;re opening your selected payment method now.
+                </p>
+              </CardContent>
+            </Card>
+          )}
+          <Button asChild variant="outline">
+            <Link to={orderLink}>View order details</Link>
+          </Button>
         </div>
       );
     }

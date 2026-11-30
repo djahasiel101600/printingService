@@ -16,14 +16,14 @@ import type { SetupStatus } from "@/lib/types";
 /**
  * First-run wizard: creates the shop's first administrator.
  *
- * The backend only accepts this once (it answers 403 as soon as an admin
- * exists), so the page doubles as a "setup finished" notice afterwards.
+ * The backend only accepts this once, requires the out-of-band setup token,
+ * and answers 403 as soon as setup has completed.
  */
 export default function SetupPage() {
   const { setupAdmin } = useAuth();
   const navigate = useNavigate();
   const [form, setForm] = useState({
-    first_name: "", last_name: "", email: "", phone: "", password: "", confirm: "",
+    first_name: "", last_name: "", email: "", phone: "", password: "", confirm: "", setup_token: "",
   });
   const [loading, setLoading] = useState(false);
 
@@ -50,7 +50,7 @@ export default function SetupPage() {
         first_name: form.first_name,
         last_name: form.last_name,
         phone: form.phone,
-      });
+      }, form.setup_token);
       toast.success(`Welcome, ${user.first_name || user.email}!`);
       navigate("/admin", { replace: true });
     } catch (err) {
@@ -96,6 +96,20 @@ export default function SetupPage() {
         </CardHeader>
         <CardContent>
           <form onSubmit={onSubmit} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="setup_token">One-time setup token</Label>
+              <Input
+                id="setup_token"
+                type="password"
+                value={form.setup_token}
+                onChange={(e) => update("setup_token", e.target.value)}
+                required
+                autoComplete="off"
+              />
+              <p className="text-xs text-muted-foreground">
+                Use the SETUP_TOKEN supplied to the server administrator. It is not saved in this browser.
+              </p>
+            </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="first_name">First name</Label>

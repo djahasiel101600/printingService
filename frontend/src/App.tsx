@@ -1,10 +1,12 @@
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { useEffect } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "sonner";
 
 import { AuthProvider } from "@/components/auth";
 import AppShell from "@/components/AppShell";
 import { RequireAuth } from "@/components/ProtectedRoute";
+import { captureAttribution } from "@/lib/attribution";
 
 import LoginPage from "@/pages/LoginPage";
 import RegisterPage from "@/pages/RegisterPage";
@@ -24,21 +26,39 @@ import AdminCataloguePage from "@/pages/AdminCataloguePage";
 import AdminSalesPage from "@/pages/AdminSalesPage";
 import QuickPrintPage from "@/pages/QuickPrintPage";
 import HomePage from "@/pages/HomePage";
+import CataloguePage from "@/pages/CataloguePage";
+import CatalogueProductPage from "@/pages/CatalogueProductPage";
+import OfferPage from "@/pages/OfferPage";
+import VerifyEmailPage from "@/pages/VerifyEmailPage";
+import AdminPromotionsPage from "@/pages/AdminPromotionsPage";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
 });
+
+function AttributionTracker() {
+  const { search } = useLocation();
+  useEffect(() => {
+    captureAttribution(new URLSearchParams(search));
+  }, [search]);
+  return null;
+}
 
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <BrowserRouter>
+          <AttributionTracker />
           <Routes>
             <Route element={<AppShell />}>
               <Route path="/" element={<HomePage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
+              <Route path="/verify-email" element={<VerifyEmailPage />} />
+              <Route path="/catalogue" element={<CataloguePage />} />
+              <Route path="/catalogue/:slug" element={<CatalogueProductPage />} />
+              <Route path="/offers/:slug" element={<OfferPage />} />
               <Route path="/setup" element={<SetupPage />} />
               <Route path="/epson/callback" element={<EpsonCallbackPage />} />
               <Route path="/order" element={<NewOrderPage />} />
@@ -63,6 +83,14 @@ export default function App() {
                 element={
                   <RequireAuth adminOnly>
                     <AdminSettingsPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/admin/promotions"
+                element={
+                  <RequireAuth adminOnly>
+                    <AdminPromotionsPage />
                   </RequireAuth>
                 }
               />

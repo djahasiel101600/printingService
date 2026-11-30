@@ -16,6 +16,7 @@ from django.test import TestCase
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
+from apps.activitylog.models import ActivityLog
 from apps.orders.models import Order, OrderFile
 from apps.pricing.models import PriceRule
 
@@ -26,10 +27,12 @@ BASE_SPEC = {
 }
 
 
-def make_pdf(pages: int = 3) -> bytes:
+def make_pdf(pages: int = 3, *, variation: str = "") -> bytes:
     writer = PdfWriter()
     for _ in range(pages):
         writer.add_blank_page(width=612, height=792)
+    if variation:
+        writer.add_metadata({"/Subject": variation})
     buffer = io.BytesIO()
     writer.write(buffer)
     return buffer.getvalue()
@@ -99,13 +102,21 @@ class AdminReviewTestCase(TestCase):
             content_type=DOCX_CONTENT_TYPE)])
 
     def pay(self, order: dict) -> None:
-        checkout = self.api.post("/api/payments/checkout/", {
+        from rest_framework.test import APIClient
+
+        guest = APIClient()
+        verified = guest.post("/api/orders/track/", {
+            "tracking_id": order["tracking_id"], "contact": "ana@example.com",
+        }, format="json")
+        self.assertEqual(verified.status_code, 200, verified.content)
+        checkout = guest.post("/api/payments/checkout/", {
             "order_id": order["id"], "method": "qrph",
             "payment_type": "full"}, format="json")
         # Checkout creates a Payment row, so DRF answers 201.
         self.assertIn(checkout.status_code, (200, 201), checkout.content)
-        self.api.post("/api/payments/webhook/simulate/",
-                      {"payment_id": checkout.json()["payment_id"]}, format="json")
+        simulated = self.api.post("/api/payments/webhook/simulate/",
+                                  {"payment_id": checkout.json()["payment_id"]}, format="json")
+        self.assertEqual(simulated.status_code, 200, simulated.content)
 
     def act(self, order: dict, action: str, payload=None):
         return self.api.post(f"/api/admin/orders/{order['id']}/actions/{action}/",
@@ -133,9 +144,14 @@ class AdminQueueTests(AdminReviewTestCase):
                        "completed"):
             response = self.api.get("/api/admin/orders/", {"status": status})
             self.assertEqual(response.status_code, 200, f"{status}: {response.content}")
-            self.assertIsInstance(response.json(), list)
+            payload = response.json()
+            self.assertEqual(payload["count"], 1 if status == "pending_review" else 0)
+            self.assertIsInstance(payload["results"], list)
+            self.assertIn("next", payload)
+            self.assertIn("previous", payload)
         unfiltered = self.api.get("/api/admin/orders/")
         self.assertEqual(unfiltered.status_code, 200, unfiltered.content)
+        self.assertEqual(unfiltered.json()["count"], 1)
         detail = self.api.get(f"/api/admin/orders/{order['id']}/")
         self.assertEqual(detail.status_code, 200, detail.content)
 
@@ -158,7 +174,24 @@ class AdminQueueTests(AdminReviewTestCase):
         self.assertEqual(saved.status, Order.Status.ON_HOLD)
         job = saved.print_jobs.get()
         self.assertEqual(job.status, "failed")
-        self.assertIn("printer offline", job.error_message)
+        self.assertEqual(job.last_error_code, "create_outcome_unknown")
+        self.assertNotIn("printer offline", job.error_message)
+        self.assertNotIn("printer offline", response.content.decode())
+        audits = ActivityLog.objects.filter(
+            action="order.approve", object_id=order["id"],
+        )
+        self.assertEqual(audits.count(), 1)
+        audit = audits.get()
+        self.assertEqual(audit.outcome, "failure")
+        self.assertEqual(audit.actor_email, "reviewer@print.local")
+        self.assertEqual(audit.changes["before"]["status"], Order.Status.PENDING_REVIEW)
+        self.assertEqual(audit.changes["after"]["status"], Order.Status.ON_HOLD)
+        self.assertEqual(audit.changes["attempted"], 1)
+        self.assertEqual(audit.changes["failed"], 1)
+        self.assertEqual(audit.changes["error_code"], "printer_submission_failed")
+        self.assertTrue(ActivityLog.objects.filter(
+            action="order.printer_submit", object_id=order["id"], outcome="failure",
+        ).exists())
 
     def test_device_info_failure_uses_the_fallback_printer_name(self):
         order = self.order_with_pdf()
@@ -171,6 +204,15 @@ class AdminQueueTests(AdminReviewTestCase):
         job = Order.objects.get(pk=order["id"]).print_jobs.get()
         self.assertEqual(job.printer_name, "Epson Printer")
         self.assertEqual(job.status, "executed")
+        audit = ActivityLog.objects.get(
+            action="order.approve", object_id=order["id"],
+        )
+        self.assertEqual(audit.outcome, "success")
+        self.assertEqual(audit.changes["before"]["status"], Order.Status.PENDING_REVIEW)
+        self.assertEqual(audit.changes["after"]["status"], Order.Status.APPROVED_QUEUED)
+        self.assertEqual(audit.changes["attempted"], 1)
+        self.assertEqual(audit.changes["executed"], 1)
+        self.assertEqual(audit.changes["failed"], 0)
 
     def test_missing_upload_puts_the_order_on_hold_instead_of_500(self):
         order = self.order_with_pdf()
@@ -180,12 +222,69 @@ class AdminQueueTests(AdminReviewTestCase):
 
         response = self.act(order, "approve")
 
-        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.status_code, 502, response.content)
+        self.assertEqual(response.json()["code"], "printer_submission_failed")
         saved = Order.objects.get(pk=order["id"])
         self.assertEqual(saved.status, Order.Status.ON_HOLD)
-        job = saved.print_jobs.get()
-        self.assertEqual(job.status, "failed")
-        self.assertIn("No such file", job.error_message)
+        self.assertFalse(saved.print_jobs.exists())
+        self.assertNotIn("No such file", response.content.decode())
+        self.assertTrue(ActivityLog.objects.filter(
+            action="order.approve", object_id=order["id"], outcome="failure",
+        ).exists())
+
+    def test_partial_printer_failure_has_one_partial_approval_audit(self):
+        from apps.printing.epson import EpsonClient
+
+        order = self.submit([
+            SimpleUploadedFile("a.pdf", make_pdf(1), content_type="application/pdf"),
+            SimpleUploadedFile("b.pdf", make_pdf(1, variation="second file"), content_type="application/pdf"),
+        ])
+        self.pay(order)
+        original_create_job = EpsonClient.create_job
+        calls = 0
+
+        def fail_second_job(client, *args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise requests.ConnectionError("second job unavailable")
+            return original_create_job(client, *args, **kwargs)
+
+        with patch("apps.printing.services.EpsonClient.create_job", autospec=True,
+                   side_effect=fail_second_job):
+            response = self.act(order, "approve")
+
+        self.assertEqual(response.status_code, 200, response.content)
+        jobs = list(Order.objects.get(pk=order["id"]).print_jobs.all())
+        self.assertEqual({job.status for job in jobs}, {"executed", "failed"})
+        audits = ActivityLog.objects.filter(
+            action="order.approve", object_id=order["id"],
+        )
+        self.assertEqual(audits.count(), 1)
+        audit = audits.get()
+        self.assertEqual(audit.outcome, "partial_failure")
+        self.assertEqual(audit.changes["attempted"], 2)
+        self.assertEqual(audit.changes["executed"], 1)
+        self.assertEqual(audit.changes["failed"], 1)
+        self.assertEqual(set(audit.changes["job_ids"]), {job.pk for job in jobs})
+        self.assertEqual(audit.changes["error_code"], "printer_submission_partial_failure")
+
+    def test_unexpected_printer_exception_has_one_durable_failure_audit(self):
+        order = self.order_with_pdf()
+        self.pay(order)
+        with patch("apps.orders.views.submit_order_to_printer",
+                   side_effect=RuntimeError("sensitive remote detail")):
+            response = self.act(order, "approve")
+
+        self.assertEqual(response.status_code, 502, response.content)
+        self.assertNotIn("sensitive remote detail", response.content.decode())
+        self.assertEqual(Order.objects.get(pk=order["id"]).status, Order.Status.ON_HOLD)
+        audits = ActivityLog.objects.filter(
+            action="order.approve", object_id=order["id"],
+        )
+        self.assertEqual(audits.count(), 1)
+        self.assertEqual(audits.get().outcome, "failure")
+        self.assertEqual(audits.get().changes["error_code"], "printer_submission_failed")
 
     def test_admin_notes_are_saved(self):
         order = self.order_with_pdf()
@@ -276,11 +375,12 @@ class PageSelectionTests(AdminReviewTestCase):
 
 
 class DocumentHandlingTests(AdminReviewTestCase):
-    def test_document_can_be_read_before_it_can_be_printed(self):
+    def test_automatically_rendered_document_is_readable_and_print_ready(self):
         order = self.order_with_docx()
         order_file = order["files"][0]
         self.assertEqual(order_file["file_type"], "document")
-        self.assertFalse(order_file["print_ready"])
+        self.assertTrue(order_file["print_ready"])
+        self.assertTrue(order_file["rendered_by_admin"])
 
         contents = self.api.get(
             f"/api/orders/{order['id']}/files/{order_file['id']}/contents/")
@@ -290,19 +390,22 @@ class DocumentHandlingTests(AdminReviewTestCase):
         self.assertIn("Title Page", texts)
         self.assertIn("Body paragraph", texts)
 
-    def test_approval_is_blocked_until_the_document_is_converted(self):
+    def test_automatically_converted_document_can_be_approved(self):
         order = self.order_with_docx()
         self.pay(order)
         approve = self.act(order, "approve")
-        self.assertEqual(approve.status_code, 409)
-        self.assertIn("essay.docx", approve.json()["detail"])
-        self.assertEqual(Order.objects.get(pk=order["id"]).status,
-                         Order.Status.PENDING_REVIEW)
+        self.assertEqual(approve.status_code, 200, approve.content)
+        saved = Order.objects.get(pk=order["id"])
+        self.assertEqual(saved.status, Order.Status.APPROVED_QUEUED)
+        self.assertTrue(saved.files.get().rendered_by_admin)
 
-    def test_reprint_is_also_blocked_for_unconverted_documents(self):
+    def test_reprint_supports_automatically_converted_documents(self):
         order = self.order_with_docx()
         self.pay(order)
-        self.assertEqual(self.act(order, "reprint").status_code, 409)
+        self.assertEqual(self.act(order, "approve").status_code, 200)
+        reprint = self.act(order, "reprint")
+        self.assertEqual(reprint.status_code, 200, reprint.content)
+        self.assertEqual(reprint.json()["status"], Order.Status.APPROVED_QUEUED)
 
     def test_shop_replaces_a_document_with_a_converted_pdf(self):
         order = self.order_with_docx()
@@ -311,7 +414,7 @@ class DocumentHandlingTests(AdminReviewTestCase):
 
         replaced = self.api.post(
             f"/api/admin/orders/{order['id']}/files/{order_file['id']}/replace/",
-            {"file": SimpleUploadedFile("essay.pdf", make_pdf(4),
+            {"file": SimpleUploadedFile("essay.pdf", make_pdf(order_file["page_count"]),
                                         content_type="application/pdf")},
             format="multipart")
         self.assertEqual(replaced.status_code, 200, replaced.content)
@@ -319,8 +422,8 @@ class DocumentHandlingTests(AdminReviewTestCase):
         self.assertEqual(updated["file_type"], "pdf")
         self.assertTrue(updated["print_ready"])
         self.assertTrue(updated["replaced_by_admin"])
-        self.assertEqual(updated["page_count"], 4)
-        self.assertTrue(any("converted PDF" in h["note"] for h in replaced.json()["history"]))
+        self.assertEqual(updated["page_count"], order_file["page_count"])
+        self.assertTrue(any("print-ready file" in h["note"] for h in replaced.json()["history"]))
         self.assertEqual(self.act(order, "approve").status_code, 200)
 
     def test_replacement_rejects_an_unprintable_upload(self):
@@ -368,15 +471,18 @@ class PreviewTests(AdminReviewTestCase):
                                                  "?variant=nope"))
         self.assertEqual(response.status_code, 400)
 
-    def test_guest_preview_requires_the_tracking_id(self):
+    def test_guest_preview_requires_a_verified_session(self):
         order = self.order_with_pdf()
         file_id = order["files"][0]["id"]
+        guest = self.client
         self.assertEqual(
-            self.client.get(f"/api/orders/{order['id']}/files/{file_id}/preview/").status_code,
-            403)
-        allowed = self.client.get(
-            f"/api/orders/{order['id']}/files/{file_id}/preview/"
-            f"?tracking_id={order['tracking_id']}")
+            guest.get(f"/api/orders/{order['id']}/files/{file_id}/preview/").status_code,
+            404)
+        verified = guest.post("/api/orders/track/", {
+            "tracking_id": order["tracking_id"], "contact": "ana@example.com",
+        }, format="json")
+        self.assertEqual(verified.status_code, 200, verified.content)
+        allowed = guest.get(f"/api/orders/{order['id']}/files/{file_id}/preview/")
         self.assertEqual(allowed.status_code, 200)
 
 
@@ -423,7 +529,7 @@ class PreviewAccessTests(AdminReviewTestCase):
         self.assertEqual(login.status_code, 200, login.content)
         other.credentials(HTTP_AUTHORIZATION=f"Bearer {login.json()['access']}")
 
-        self.assertEqual(other.get(self.preview_url(order, file_id)).status_code, 403)
+        self.assertEqual(other.get(self.preview_url(order, file_id)).status_code, 404)
 
     def test_owner_account_can_read_their_own_file(self):
         from django.contrib.auth import get_user_model
@@ -469,6 +575,96 @@ class ReprintTests(AdminReviewTestCase):
         self.assertTrue(any("Faded output" in h["note"] for h in body["history"]))
         # The original run is preserved for the audit trail.
         self.assertTrue([j for j in body["print_jobs"] if not j["is_reprint"]])
+        audit = ActivityLog.objects.get(
+            action="order.reprint", object_id=order["id"],
+        )
+        self.assertEqual(audit.outcome, "success")
+        self.assertEqual(audit.changes["reprint_count"], 1)
+        self.assertEqual(audit.changes["attempted"], 1)
+        self.assertEqual(audit.changes["executed"], 1)
+        self.assertEqual(audit.changes["failed"], 0)
+
+    def test_exact_job_resubmission_preserves_successful_history_and_audits_attempt(self):
+        from apps.printing.models import PrintJob
+
+        order = self.approved_order()
+        saved = Order.objects.get(pk=order["id"])
+        source = saved.print_jobs.get()
+        source.status = PrintJob.JobStatus.FAILED
+        source.stage = PrintJob.Stage.FAILED
+        source.error_message = "Upload failed"
+        source.save(update_fields=["status", "stage", "error_message", "updated_at"])
+        successful = PrintJob.objects.create(
+            order=saved,
+            order_file=source.order_file,
+            run_id=source.run_id,
+            status=PrintJob.JobStatus.COMPLETED,
+            stage=PrintJob.Stage.COMPLETED,
+            artifact_signature=source.artifact_signature,
+            artifact_checksum=source.artifact_checksum,
+            segment_index=2,
+        )
+
+        response = self.act(order, "reprint", {"job_ids": [source.pk, source.pk]})
+
+        self.assertEqual(response.status_code, 200, response.content)
+        saved.refresh_from_db()
+        reprints = list(saved.print_jobs.filter(is_reprint=True))
+        self.assertEqual(len(reprints), 1)
+        self.assertEqual(saved.print_jobs.count(), 3)
+        self.assertEqual(reprints[0].segment_index, source.segment_index)
+        self.assertEqual(reprints[0].artifact_checksum, source.artifact_checksum)
+        self.assertTrue(PrintJob.objects.filter(pk=source.pk, status=PrintJob.JobStatus.FAILED).exists())
+        self.assertTrue(PrintJob.objects.filter(pk=successful.pk, status=PrintJob.JobStatus.COMPLETED).exists())
+
+        attempt = ActivityLog.objects.get(
+            action="order.resubmit_attempt", object_id=saved.pk,
+        )
+        self.assertEqual(attempt.outcome, "attempted")
+        self.assertEqual(attempt.changes["attempted"], 1)
+        self.assertEqual(attempt.changes["retained_job_ids"], [source.pk])
+        self.assertEqual(attempt.changes["mutation"], "pending")
+        submission = ActivityLog.objects.filter(
+            action="order.printer_submit", object_id=saved.pk,
+        ).latest("created_at")
+        self.assertEqual(submission.changes["retained_job_ids"], [source.pk])
+
+    def test_exact_job_resubmission_rejects_unknown_job_ids_without_mutation(self):
+        order = self.approved_order()
+        prior_ids = set(Order.objects.get(pk=order["id"]).print_jobs.values_list("pk", flat=True))
+
+        response = self.act(order, "reprint", {"job_id": 999999999})
+
+        self.assertEqual(response.status_code, 404, response.content)
+        self.assertEqual(response.json()["code"], "jobs_not_found")
+        saved = Order.objects.get(pk=order["id"])
+        self.assertEqual(saved.reprint_count, 0)
+        self.assertEqual(set(saved.print_jobs.values_list("pk", flat=True)), prior_ids)
+
+    def test_reprint_failure_is_audited_once_and_keeps_prior_jobs(self):
+        order = self.approved_order()
+        prior_job_ids = set(Order.objects.get(pk=order["id"]).print_jobs.values_list("pk", flat=True))
+        with patch("apps.printing.services.EpsonClient.create_job",
+                   side_effect=requests.ConnectionError("printer offline")):
+            response = self.act(order, "reprint", {"note": "Second copy"})
+
+        self.assertEqual(response.status_code, 200, response.content)
+        saved = Order.objects.get(pk=order["id"])
+        self.assertEqual(saved.status, Order.Status.ON_HOLD)
+        self.assertEqual(saved.reprint_count, 1)
+        self.assertTrue(prior_job_ids.issubset(set(saved.print_jobs.values_list("pk", flat=True))))
+        failed_job = saved.print_jobs.get(is_reprint=True)
+        self.assertEqual(failed_job.status, "failed")
+        audits = ActivityLog.objects.filter(
+            action="order.reprint", object_id=order["id"],
+        )
+        self.assertEqual(audits.count(), 1)
+        audit = audits.get()
+        self.assertEqual(audit.outcome, "failure")
+        self.assertEqual(audit.changes["attempted"], 1)
+        self.assertEqual(audit.changes["executed"], 0)
+        self.assertEqual(audit.changes["failed"], 1)
+        self.assertEqual(audit.changes["job_ids"], [failed_job.pk])
 
     def test_reprint_can_target_a_single_file(self):
         order = self.approved_order()
@@ -484,12 +680,21 @@ class ReprintTests(AdminReviewTestCase):
         self.pay(order)
         self.assertEqual(self.act(order, "reprint").status_code, 409)
 
-    def test_reprint_is_allowed_after_completion(self):
+    def test_completed_order_requires_reopen_before_another_print_run(self):
         order = self.approved_order()
         self.api.post("/api/admin/print-jobs/", {}, format="json")
         Order.objects.get(pk=order["id"]).print_jobs.update(status="completed")
         self.assertEqual(self.act(order, "ready").status_code, 200)
         self.assertEqual(self.act(order, "complete").status_code, 200)
+
+        direct = self.act(order, "reprint", {"note": "Customer lost the first copy"})
+        self.assertEqual(direct.status_code, 409, direct.content)
+        self.assertEqual(Order.objects.get(pk=order["id"]).reprint_count, 0)
+
+        reopened = self.act(order, "reopen", {"reason": "Customer requested another copy"})
+        self.assertEqual(reopened.status_code, 200, reopened.content)
+        self.assertEqual(reopened.json()["status"], Order.Status.PENDING_REVIEW)
+        self.assertEqual(self.act(order, "approve").status_code, 200)
         reprint = self.act(order, "reprint", {"note": "Customer lost the first copy"})
         self.assertEqual(reprint.status_code, 200, reprint.content)
         self.assertEqual(reprint.json()["reprint_count"], 1)
@@ -497,9 +702,10 @@ class ReprintTests(AdminReviewTestCase):
     def test_reprint_respects_the_page_selection(self):
         order = self.order_with_pdf(pages=4)
         order_file = order["files"][0]
+        selected = self.api.patch(self.pages_url(order, order_file["id"]),
+                                  {"pages": [1, 3]}, format="json")
+        self.assertEqual(selected.status_code, 200, selected.content)
         self.pay(order)
-        self.api.patch(self.pages_url(order, order_file["id"]),
-                       {"pages": [1, 3]}, format="json")
         self.assertEqual(self.act(order, "approve").status_code, 200)
         reprint = self.act(order, "reprint")
         self.assertEqual(reprint.status_code, 200, reprint.content)
@@ -538,8 +744,9 @@ class PrinterCancellationTests(AdminReviewTestCase):
         self.assertTrue(cancelled)
         self.assertIn("cancelled", cancelled[0]["error_message"].lower())
 
-        track = self.api.get(f"/api/track/{body['tracking_id']}/",
-                             {"contact": "ana@example.com"})
+        track = self.api.post("/api/orders/track/",
+                             {"tracking_id": body["tracking_id"], "contact": "ana@example.com"},
+                             format="json")
         self.assertEqual(track.status_code, 200)
         self.assertEqual(track.json()["status"], "print_cancelled")
         self.assertEqual(track.json()["status_display"], "Cancelled at Printer")
@@ -555,7 +762,7 @@ class PrinterCancellationTests(AdminReviewTestCase):
 
         order = self.submit([
             SimpleUploadedFile("a.pdf", make_pdf(1), content_type="application/pdf"),
-            SimpleUploadedFile("b.pdf", make_pdf(1), content_type="application/pdf"),
+            SimpleUploadedFile("b.pdf", make_pdf(1, variation="second sheet"), content_type="application/pdf"),
         ])
         self.pay(order)
         self.assertEqual(self.act(order, "approve").status_code, 200)

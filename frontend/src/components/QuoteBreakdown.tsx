@@ -35,12 +35,18 @@ export default function QuoteBreakdown({
         {lines.map((line, index) => (
           <li
             key={`${line.label}-${index}`}
-            className={cn("flex items-start justify-between gap-3 border-b pb-2 last:border-0", border)}
+            className={cn(
+              "flex items-start justify-between gap-3 border-b pb-2 last:border-0",
+              border,
+              line.kind === "promotion" && "text-emerald-700 dark:text-emerald-400",
+            )}
           >
             <div className="min-w-0">
               <p className="break-words text-xs font-medium">{baseLabel(line.label)}</p>
               <p className={cn("mt-0.5 text-[11px]", muted)}>
-                {line.kind === "catalogue" ? (
+                {line.kind === "promotion" ? (
+                  "Discount applied"
+                ) : line.kind === "catalogue" ? (
                   <>
                     {formatQuantityUnit(line.quantity, line.unit_label)} × {formatPeso(line.unit_price_peso)}/
                     {line.unit_label || "piece"}
@@ -56,7 +62,9 @@ export default function QuoteBreakdown({
               </p>
             </div>
             <span className="shrink-0 text-xs font-semibold tabular-nums">
-              {formatPeso(line.amount_peso)}
+              {line.kind === "promotion" && line.amount_peso < 0
+                ? `−${formatPeso(Math.abs(line.amount_peso))}`
+                : formatPeso(line.amount_peso)}
             </span>
           </li>
         ))}
