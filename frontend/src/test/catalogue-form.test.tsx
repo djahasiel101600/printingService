@@ -12,7 +12,7 @@ import {
   pesoToCentavos,
   validateCatalogueCoverImage,
 } from "@/lib/catalogue";
-import type { CatalogueProductPayload, QuoteLine } from "@/lib/types";
+import type { CatalogueProductPayload, QuoteLine, ValidationCriterion } from "@/lib/types";
 import { catalogueProduct, catalogueQuote } from "@/test/catalogue-fixtures";
 
 const { createMock, updateMock, postMock, patchMock } = vi.hoisted(() => ({
@@ -52,7 +52,7 @@ const validForm = {
   is_featured: true,
   default_spec: { ...catalogueProduct.default_spec, copies: 7 },
   instructions: "Upload one photo.",
-  validation_criteria: [{ type: "min_resolution", width: 600, height: 600 }],
+  validation_criteria: [{ type: "min_resolution", width: 600, height: 600 }] as ValidationCriterion[],
 };
 
 function renderForm(product: typeof catalogueProduct | null = null) {
