@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: ""
-title: PrintEasy Print Service (Django + React)
+title: PrintEasy Platform Orchestrator
 scope:
     - .gitignore
     - DOCKER.md

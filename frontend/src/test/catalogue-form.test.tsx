@@ -52,6 +52,7 @@ const validForm = {
   is_featured: true,
   default_spec: { ...catalogueProduct.default_spec, copies: 7 },
   instructions: "Upload one photo.",
+  validation_criteria: [{ type: "min_resolution", width: 600, height: 600 }],
 };
 
 function renderForm(product: typeof catalogueProduct | null = null) {
@@ -107,6 +108,7 @@ describe("catalogue currency and payload validation", () => {
       is_featured: true,
       default_spec: { ...catalogueProduct.default_spec, copies: 1 },
       instructions: "Upload one photo.",
+      validation_criteria: [{ type: "min_resolution", width: 600, height: 600 }],
     });
   });
 

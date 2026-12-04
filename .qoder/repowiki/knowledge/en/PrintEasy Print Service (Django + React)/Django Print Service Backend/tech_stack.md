@@ -1,1 +1,0 @@
-Django 5.2 + Django REST Framework + djangorestframework-simplejwt (JWT auth, 12h access / 7d refresh tokens), django-cors-headers, Pillow, pypdf/pypdfium2 for PDF handling, requests for external APIs, psycopg[binary] for Postgres, gunicorn (gthread) as WSGI server, python-dotenv for config.

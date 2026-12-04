@@ -13,6 +13,7 @@
 - [backend/print_service/settings.py](file://backend/print_service/settings.py)
 - [backend/print_service/urls.py](file://backend/print_service/urls.py)
 - [frontend/nginx.conf](file://frontend/nginx.conf)
+- [backend/apps/common/media.py](file://backend/apps/common/media.py)
 - [DOCKER.md](file://DOCKER.md)
 </cite>
 
@@ -200,6 +201,8 @@ Operational notes:
 - Uploaded media is private; Nginx returns 404 for /media to prevent public exposure.
 - MEDIA_ROOT points to /app/media/private in production.
 
+**Updated** Added secure public catalogue media serving. Catalogue product cover images are now publicly accessible through a dedicated nginx route that serves files from MEDIA_ROOT/catalogue/ while keeping all other media private. The new `public_catalogue_media` function pins the document root to the catalogue subtree, preventing directory traversal attacks and ensuring test compatibility.
+
 ```mermaid
 flowchart TD
 Req["Request /static/*"] --> Nginx["Nginx"]
@@ -208,14 +211,19 @@ Proxy --> DjangoStatic["Django static_serve"]
 DjangoStatic --> Return["Return static asset"]
 MediaReq["Request /media/*"] --> Nginx2["Nginx"]
 Nginx2 --> Block["Return 404 (private media)"]
+CatalogueReq["Request /media/catalogue/*"] --> Nginx3["Nginx"]
+Nginx3 --> PublicServe["Serve from MEDIA_ROOT/catalogue/"]
+PublicServe --> CatalogueFiles["Public catalogue cover images"]
 ```
 
 **Diagram sources**
 - [frontend/nginx.conf:61-69](file://frontend/nginx.conf#L61-L69)
+- [backend/apps/common/media.py:74-82](file://backend/apps/common/media.py#L74-L82)
 - [backend/print_service/urls.py:32-36](file://backend/print_service/urls.py#L32-L36)
 
 **Section sources**
 - [frontend/nginx.conf:1-78](file://frontend/nginx.conf#L1-L78)
+- [backend/apps/common/media.py:1-83](file://backend/apps/common/media.py#L1-L83)
 - [backend/print_service/urls.py:1-36](file://backend/print_service/urls.py#L1-L36)
 
 ### Environment Configuration for Production
@@ -262,10 +270,10 @@ CeleryBeat --> RedisBroker : "schedules"
 ```
 
 **Diagram sources**
-- [docker-compose.yml:125-195](file://docker-compose.yml#L125-L195)
+- [docker-compose.yml:125-195](file://docker-compose.yml#L125-195)
 
 **Section sources**
-- [docker-compose.yml:125-195](file://docker-compose.yml#L125-L195)
+- [docker-compose.yml:125-195](file://docker-compose.yml#L125-195)
 
 ### Backup and Restore Procedures
 - Backup service runs only via the backup profile.
@@ -281,8 +289,8 @@ Operational guidance:
 - Verify manifests and checksums after backup.
 
 **Section sources**
-- [docker-compose.yml:197-231](file://docker-compose.yml#L197-L231)
-- [DOCKER.md:170-180](file://DOCKER.md#L170-L180)
+- [docker-compose.yml:197-231](file://docker-compose.yml#L197-231)
+- [DOCKER.md:170-180](file://DOCKER.md#L170-180)
 
 ### Monitoring and Logging
 - Prometheus metrics endpoint exposed at /api/metrics/.
@@ -312,9 +320,12 @@ Hardening checklist:
 - Keep DEBUG=False and disable developer-only features.
 - Use TLS termination at the edge (Cloudflare tunnel).
 
+**Updated** Added security considerations for public catalogue media. The `public_catalogue_media` function implements secure serving by pinning the document root to MEDIA_ROOT/catalogue/, preventing directory traversal attacks. Only catalogue product cover images are publicly accessible; all other media remains private.
+
 **Section sources**
 - [docker-compose.yml:11-21](file://docker-compose.yml#L11-L21)
 - [frontend/nginx.conf:65-69](file://frontend/nginx.conf#L65-L69)
+- [backend/apps/common/media.py:74-82](file://backend/apps/common/media.py#L74-L82)
 - [backend/print_service/settings.py:58-68](file://backend/print_service/settings.py#L58-L68)
 
 ### Scaling and Load Balancing
@@ -338,8 +349,8 @@ Tuning parameters:
 - Plan rollback strategy for migrations and frontend builds.
 
 **Section sources**
-- [docker-compose.yml:197-231](file://docker-compose.yml#L197-L231)
-- [DOCKER.md:170-180](file://DOCKER.md#L170-L180)
+- [docker-compose.yml:197-231](file://docker-compose.yml#L197-231)
+- [DOCKER.md:170-180](file://DOCKER.md#L170-180)
 
 ## Dependency Analysis
 The backend depends on PostgreSQL and Redis. The frontend depends on the backend for API and static resources. Celery worker and beat depend on Redis. The backup service depends on PostgreSQL and reads media volumes.
@@ -377,6 +388,7 @@ Common issues and resolutions:
 - Migration errors: confirm RUN_MIGRATIONS is enabled for the backend service and that the database schema is compatible.
 - Static files not loading: ensure collectstatic ran and /static is proxied correctly by Nginx.
 - Media access blocked: /media returns 404 intentionally; use authenticated API endpoints to access private files.
+- Catalogue cover images not displaying: ensure nginx is configured to serve /media/catalogue/ paths and that files exist in MEDIA_ROOT/catalogue/.
 - Celery tasks not executing: verify Redis connectivity, queue names, and worker healthcheck.
 - Metrics endpoint unavailable: ensure METRICS_ENABLED is True and token is provided.
 
@@ -388,6 +400,7 @@ Diagnostic commands:
 **Section sources**
 - [backend/entrypoint.sh:1-71](file://backend/entrypoint.sh#L1-L71)
 - [frontend/nginx.conf:1-78](file://frontend/nginx.conf#L1-L78)
+- [backend/apps/common/media.py:74-82](file://backend/apps/common/media.py#L74-L82)
 - [docker-compose.yml:109-118](file://docker-compose.yml#L109-L118)
 - [docker-compose.yml:251-256](file://docker-compose.yml#L251-L256)
 

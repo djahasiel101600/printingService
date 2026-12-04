@@ -5,6 +5,8 @@ from django.db.models import Q, Sum
 from django.utils import timezone
 from django.utils.text import slugify
 
+from apps.common.criteria import validate_validation_criteria
+
 
 class Promotion(models.Model):
     class BenefitType(models.TextChoices):
@@ -52,6 +54,15 @@ class Promotion(models.Model):
     banner_text = models.CharField(max_length=180, blank=True)
     terms_text = models.TextField(blank=True)
     cta_label = models.CharField(max_length=60, default="Claim this offer")
+    validation_criteria = models.JSONField(
+        default=list,
+        blank=True,
+        validators=[validate_validation_criteria],
+        help_text=(
+            "Extra pre-order rules applied when this promotion is used, merged with the "
+            "product's own rules (strictest bound wins). An empty list adds no requirements."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

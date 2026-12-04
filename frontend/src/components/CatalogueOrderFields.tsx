@@ -22,7 +22,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import QuoteBreakdown from "@/components/QuoteBreakdown";
 import { apiErrorMessage } from "@/lib/api";
-import type { CatalogueProduct, Quote } from "@/lib/types";
+import { describeCriteria, mergeCriteria } from "@/lib/criteria";
+import type { CatalogueProduct, Promotion, Quote } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { formatPeso } from "@/lib/utils";
 
@@ -30,6 +31,8 @@ export interface CatalogueOrderErrors {
   product?: string;
   quantity?: string;
   quote?: string;
+  /** Merged product/promotion requirements the current upload violates. */
+  criteria?: string;
 }
 
 interface CatalogueOrderFieldsProps {
@@ -48,6 +51,8 @@ interface CatalogueOrderFieldsProps {
   onProductChange: (id: string) => void;
   onQuantityChange: (quantity: string) => void;
   onInstructionsChange: (instructions: string) => void;
+  /** Promotion currently applied to the order, for combined requirement hints. */
+  appliedPromotion?: Promotion | null;
 }
 
 /** Fixed-price service selection used by both guest and admin order creation. */
@@ -67,8 +72,21 @@ export default function CatalogueOrderFields({
   onProductChange,
   onQuantityChange,
   onInstructionsChange,
+  appliedPromotion = null,
 }: CatalogueOrderFieldsProps) {
   const product = products.find((item) => String(item.id) === productId);
+  let requirementHints: string[] = [];
+  if (product) {
+    try {
+      requirementHints = describeCriteria(
+        mergeCriteria(product.validation_criteria ?? [], appliedPromotion?.validation_criteria ?? []),
+      );
+    } catch {
+      // Product/promotion file-type rules conflict; the quote call surfaces the
+      // server message, so the hint block simply stays hidden here.
+      requirementHints = [];
+    }
+  }
 
   return (
     <Card>
@@ -166,6 +184,18 @@ export default function CatalogueOrderFields({
                       <Alert>
                         <AlertDescription className="whitespace-pre-line">
                           {product.instructions}
+                        </AlertDescription>
+                      </Alert>
+                    )}
+                    {requirementHints.length > 0 && (
+                      <Alert>
+                        <AlertDescription>
+                          <p className="font-medium">Before placing this order you must:</p>
+                          <ul className="mt-1 list-disc space-y-1 pl-4">
+                            {requirementHints.map((hint) => (
+                              <li key={hint}>{hint}</li>
+                            ))}
+                          </ul>
                         </AlertDescription>
                       </Alert>
                     )}

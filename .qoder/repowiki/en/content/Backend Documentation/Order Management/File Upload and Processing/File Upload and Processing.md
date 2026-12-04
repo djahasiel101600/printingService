@@ -10,7 +10,16 @@
 - [serializers.py](file://backend/apps/orders/serializers.py)
 - [test_revision_reupload.py](file://backend/apps/orders/test_revision_reupload.py)
 - [test_estimate.py](file://backend/apps/orders/test_estimate.py)
+- [media.py](file://backend/apps/common/media.py)
+- [print_service_urls.py](file://backend/print_service/urls.py)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Added a new security model section documenting the secure media serving implementation.
+- Updated file access control documentation to clarify that only the catalogue subtree is publicly accessible while all other uploaded documents remain private.
+- Enhanced path traversal protection details and content type validation for uploaded files.
+- Added references to the secure media serving utilities and URL routing configuration.
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -18,13 +27,14 @@
 3. [Core Components](#core-components)
 4. [Architecture Overview](#architecture-overview)
 5. [Detailed Component Analysis](#detailed-component-analysis)
-6. [Dependency Analysis](#dependency-analysis)
-7. [Performance Considerations](#performance-considerations)
-8. [Troubleshooting Guide](#troubleshooting-guide)
-9. [Conclusion](#conclusion)
+6. [Security Model and Media Serving](#security-model-and-media-serving)
+7. [Dependency Analysis](#dependency-analysis)
+8. [Performance Considerations](#performance-considerations)
+9. [Troubleshooting Guide](#troubleshooting-guide)
+10. [Conclusion](#conclusion)
 
 ## Introduction
-This document explains the file upload and processing pipeline for print orders. It covers how files are validated, analyzed, previewed, converted, and printed; how revisions are versioned and archived; and how errors are handled. The goal is to make the system understandable for both technical and non-technical readers while providing precise references to the source code.
+This document explains the file upload and processing pipeline for print orders. It covers how files are validated, analyzed, previewed, converted, and printed; how revisions are versioned and archived; and how errors are handled. The system now implements a strict security model where only the catalogue subtree is publicly accessible while all other uploaded documents remain private through ownership-checked API endpoints.
 
 ## Project Structure
 The upload and processing logic lives primarily in the Orders application:
@@ -32,7 +42,7 @@ The upload and processing logic lives primarily in the Orders application:
 - Views implement REST endpoints for creating orders, estimating pages, editing files, previewing content, reuploading during revisions, and administrative actions.
 - Services perform color analysis, page counting, document rendering, print preparation, and queueing.
 - Celery tasks schedule background processing and maintenance jobs.
-- URL routing wires endpoints to view classes.
+- URL routing wires endpoints to view classes with secure media serving.
 
 ```mermaid
 graph TB
@@ -46,6 +56,7 @@ Processing --> PrintPrep["Print Preparation<br/>prepare_order_for_print / print_
 API --> Queue["Celery Queue<br/>process_order_task"]
 Queue --> Processing
 API --> Response["Response<br/>Order + Quote + Processing Status"]
+Media["Secure Media Serving<br/>private_file_response / public_catalogue_media"]
 ```
 
 **Diagram sources**
@@ -54,6 +65,7 @@ API --> Response["Response<br/>Order + Quote + Processing Status"]
 - [views.py:1555-1700](file://backend/apps/orders/views.py#L1555-L1700)
 - [tasks.py:1-25](file://backend/apps/orders/tasks.py#L1-L25)
 - [color_analysis.py:73-234](file://backend/apps/orders/services/color_analysis.py#L73-L234)
+- [media.py:58-82](file://backend/apps/common/media.py#L58-L82)
 
 **Section sources**
 - [urls.py:1-67](file://backend/apps/orders/urls.py#L1-L67)
@@ -210,7 +222,7 @@ Endpoints involved:
 Practical examples:
 - Unsupported extension returns a 400 with a descriptive detail and code.
 - Legacy format returns a 400 hinting the modern alternative.
-- Oversized file returns a 400 with an “exceeds” message.
+- Oversized file returns a 400 with an "exceeds" message.
 
 **Section sources**
 - [models.py:256-278](file://backend/apps/orders/models.py#L256-L278)
@@ -221,7 +233,7 @@ Practical examples:
 ### Multi-Stage Processing Workflow
 Processing stages include:
 - Page detection: Count pages for PDFs, images, and documents using dedicated helpers.
-- Color analysis: Analyze each page’s color presence and confidence; cache results keyed by source digest or document version.
+- Color analysis: Analyze each page's color presence and confidence; cache results keyed by source digest or document version.
 - Preview generation: Extract text/structure from Office/text documents for UI display.
 - Format conversion: Render documents into printable artifacts when needed; mark them as rendered or replaced by admin.
 - Print preparation: Compute print area labels, select the correct artifact, and validate print readiness.
@@ -295,12 +307,12 @@ API-->>Client : 200 OK (status remains REVISION_REQUESTED)
 **Diagram sources**
 - [views.py:1555-1700](file://backend/apps/orders/views.py#L1555-L1700)
 - [models.py:421-463](file://backend/apps/orders/models.py#L421-L463)
-- [test_revision_reupload.py:125-167](file://backend/apps/orders/test_revision_reupload.py#L125-L167)
+- [test_revision_reupload.py:125-167](file://backend/apps/orders/test_revision_reupload.py#L125-167)
 
 **Section sources**
 - [views.py:1555-1700](file://backend/apps/orders/views.py#L1555-L1700)
 - [models.py:421-463](file://backend/apps/orders/models.py#L421-L463)
-- [test_revision_reupload.py:125-167](file://backend/apps/orders/test_revision_reupload.py#L125-L167)
+- [test_revision_reupload.py:125-167](file://backend/apps/orders/test_revision_reupload.py#L125-167)
 
 ### Practical Examples of Endpoints, Callbacks, and Errors
 
@@ -314,9 +326,9 @@ API-->>Client : 200 OK (status remains REVISION_REQUESTED)
 - Asynchronous mode: Order creation queues a Celery task; tasks execute processing and update order/file statuses.
 
 #### Error Handling
-- Unsupported extension: 400 with “unsupported file type”.
+- Unsupported extension: 400 with "unsupported file type".
 - Legacy Office format: 400 with hint to use .docx/.xlsx/.pptx.
-- Oversized file: 400 with “exceeds” message.
+- Oversized file: 400 with "exceeds" message.
 - Corrupted/unreadable file: 400 with generic invalid_file detail.
 - Reupload outside revision_requested: 409 conflict.
 - Missing file field: 400 with attachment requirement.
@@ -347,6 +359,84 @@ K --> L["201 Created"]
 - [views.py:1555-1700](file://backend/apps/orders/views.py#L1555-L1700)
 - [test_estimate.py:62-95](file://backend/apps/orders/test_estimate.py#L62-L95)
 
+## Security Model and Media Serving
+
+**Updated** Added comprehensive security model documentation covering the new secure media serving implementation that prevents path traversal attacks and maintains proper access controls.
+
+### Secure Media Serving Architecture
+
+The system implements a dual-tier media serving strategy:
+
+- **Private Media**: All uploaded order documents remain strictly private and are only accessible through ownership-checked API endpoints using `private_file_response`.
+- **Public Catalogue**: Only the catalogue subtree (`MEDIA_ROOT/catalogue/`) is publicly accessible for marketing materials like product cover photos.
+
+### Path Traversal Protection
+
+The secure media serving implementation provides multiple layers of protection:
+
+```mermaid
+flowchart TD
+Request["Media Request"] --> RouteCheck{"Path starts with<br/>media/catalogue/?"}
+RouteCheck --> |Yes| CatalogueServe["public_catalogue_media()<br/>document_root = MEDIA_ROOT/catalogue"]
+RouteCheck --> |No| PrivateAccess["Ownership Check Required<br/>private_file_response()"]
+CatalogueServe --> SafeServe["static_serve with pinned root"]
+SafeServe --> Response["Safe Response"]
+PrivateAccess --> AuthCheck{"User owns order?"}
+AuthCheck --> |Yes| SafeServe
+AuthCheck --> |No| Deny["404 Not Found"]
+```
+
+**Diagram sources**
+- [media.py:74-82](file://backend/apps/common/media.py#L74-L82)
+- [media.py:58-71](file://backend/apps/common/media.py#L58-L71)
+- [print_service_urls.py:37-40](file://backend/print_service/urls.py#L37-L40)
+
+### Content Type Validation and Safety
+
+The media serving system includes robust content type validation:
+
+- **Binary Signature Detection**: Files are inspected using magic byte signatures to determine actual content type rather than trusting file extensions.
+- **Unsafe Type Blocking**: Potentially dangerous content types (HTML, SVG, XML, JavaScript) are blocked or converted to safe binary types.
+- **Content-Disposition Security**: Proper filename sanitization prevents path traversal and XSS attacks.
+- **Security Headers**: Responses include `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and restrictive CSP headers.
+
+### Access Control Implementation
+
+```mermaid
+sequenceDiagram
+participant Client as "Client"
+participant Router as "URL Router"
+participant Catalogue as "public_catalogue_media"
+participant Private as "private_file_response"
+participant Auth as "Ownership Check"
+Client->>Router : GET /media/catalogue/product.jpg
+Router->>Catalogue : Serve from MEDIA_ROOT/catalogue
+Catalogue-->>Client : Public catalogue asset
+Client->>Router : GET /api/orders/{id}/files/{fid}/contents/
+Router->>Auth : Verify ownership
+Auth->>Private : Serve private file
+Private-->>Client : Protected document
+```
+
+**Diagram sources**
+- [print_service_urls.py:37-40](file://backend/print_service/urls.py#L37-L40)
+- [views.py:719-725](file://backend/apps/orders/views.py#L719-L725)
+
+### Security Benefits
+
+The new security model provides:
+
+- **Isolation**: Order uploads cannot be accessed through direct URL manipulation due to ownership checks.
+- **Traversal Prevention**: Pinned document roots prevent directory traversal attacks.
+- **Type Safety**: Binary signature inspection prevents malicious file execution.
+- **Audit Trail**: All private file access goes through authenticated endpoints with proper logging.
+- **Test Compatibility**: The design works correctly with `override_settings(MEDIA_ROOT=...)` for testing environments.
+
+**Section sources**
+- [media.py:1-83](file://backend/apps/common/media.py#L1-L83)
+- [print_service_urls.py:33-40](file://backend/print_service/urls.py#L33-L40)
+- [views.py:719-725](file://backend/apps/orders/views.py#L719-L725)
+
 ## Dependency Analysis
 The upload and processing components depend on:
 - Validators and storage helpers for safe ingestion.
@@ -355,6 +445,7 @@ The upload and processing components depend on:
 - Print preparation services for artifact resolution and print area labeling.
 - Celery tasks for background processing.
 - Serializers expose computed properties like selected pages and effective page modes.
+- Secure media serving utilities for protected file access.
 
 ```mermaid
 graph LR
@@ -364,6 +455,7 @@ Views --> ColorAnalysis["services/color_analysis.py"]
 Views --> Preview["document_preview.py"]
 Views --> PrintPrep["print_prep.py"]
 Views --> Tasks["tasks.py"]
+Views --> Media["common/media.py"]
 Models["models.py"] --> Serializers["serializers.py"]
 ```
 
@@ -372,6 +464,7 @@ Models["models.py"] --> Serializers["serializers.py"]
 - [tasks.py:1-25](file://backend/apps/orders/tasks.py#L1-L25)
 - [models.py:284-463](file://backend/apps/orders/models.py#L284-L463)
 - [serializers.py:82-120](file://backend/apps/orders/serializers.py#L82-L120)
+- [media.py:1-83](file://backend/apps/common/media.py#L1-L83)
 
 **Section sources**
 - [views.py:1-75](file://backend/apps/orders/views.py#L1-L75)
@@ -385,8 +478,7 @@ Models["models.py"] --> Serializers["serializers.py"]
 - Asynchronous processing offloads heavy work from request threads.
 - Caching of color analysis avoids recomputation when source bytes or document version are unchanged.
 - Print preparation selects optimal artifacts to minimize redundant conversions.
-
-[No sources needed since this section provides general guidance]
+- Secure media serving adds minimal overhead through binary signature inspection but ensures safety.
 
 ## Troubleshooting Guide
 Common issues and resolutions:
@@ -395,12 +487,11 @@ Common issues and resolutions:
 - Corrupted file: Verify integrity; the pipeline returns a safe invalid_file error and does not persist partial data.
 - Reupload rejected: Confirm the order is in revision_requested; otherwise, the workflow blocks replacement.
 - Ownership verification: Use the tracking endpoint to establish guest access before reupload or resubmit.
+- Media access denied: For private files, ensure proper authentication and ownership; catalogue assets are publicly accessible.
 
 **Section sources**
 - [test_estimate.py:62-95](file://backend/apps/orders/test_estimate.py#L62-L95)
 - [test_revision_reupload.py:153-180](file://backend/apps/orders/test_revision_reupload.py#L153-L180)
 
 ## Conclusion
-The file upload and processing pipeline enforces strict validation, performs robust multi-stage processing, and maintains a clear versioning and archival strategy. It balances synchronous responsiveness with asynchronous scalability, provides rich previews and color analysis, and surfaces actionable errors. The design ensures auditability and safety across customer revisions and administrative workflows.
-
-[No sources needed since this section summarizes without analyzing specific files]
+The file upload and processing pipeline enforces strict validation, performs robust multi-stage processing, and maintains a clear versioning and archival strategy. The enhanced security model ensures that only catalogue materials are publicly accessible while all order documents remain private through ownership-checked endpoints. The system balances synchronous responsiveness with asynchronous scalability, provides rich previews and color analysis, surfaces actionable errors, and implements comprehensive path traversal protection with content type validation. The design ensures auditability, safety, and security across customer revisions and administrative workflows.

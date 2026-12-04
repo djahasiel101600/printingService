@@ -1,6 +1,21 @@
 from rest_framework import serializers
 
+from django.core.exceptions import ValidationError as DjangoValidationError
+
+from apps.common.criteria import validate_validation_criteria
+
 from .models import OrderPromotion, Promotion, PromotionCode, PromotionRedemption
+
+
+class ValidationCriteriaMixin:
+    """Shared ``validation_criteria`` payload validation for admin serializers."""
+
+    def validate_validation_criteria(self, value):
+        try:
+            validate_validation_criteria(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages) from exc
+        return value
 
 
 class PromotionCodeSerializer(serializers.ModelSerializer):
@@ -23,7 +38,7 @@ class PromotionCodeSerializer(serializers.ModelSerializer):
         return code
 
 
-class PromotionSerializer(serializers.ModelSerializer):
+class PromotionSerializer(ValidationCriteriaMixin, serializers.ModelSerializer):
     is_live = serializers.SerializerMethodField()
     redemption_count = serializers.SerializerMethodField()
     budget_used = serializers.SerializerMethodField()
@@ -38,6 +53,7 @@ class PromotionSerializer(serializers.ModelSerializer):
             "starts_at", "ends_at", "status", "total_redemption_limit", "per_customer_limit",
             "budget_amount", "requires_code", "requires_email_verified", "is_featured",
             "landing_title", "landing_message", "banner_text", "terms_text", "cta_label",
+            "validation_criteria",
             "is_live", "redemption_count", "budget_used", "remaining_budget", "codes",
             "created_at", "updated_at",
         ]
@@ -89,6 +105,7 @@ class PromotionPublicSerializer(serializers.ModelSerializer):
             "free_quantity", "eligible_product", "eligible_category", "min_spend", "min_quantity",
             "starts_at", "ends_at", "requires_code", "requires_email_verified", "is_featured",
             "landing_title", "landing_message", "banner_text", "terms_text", "cta_label",
+            "validation_criteria",
             "is_live", "remaining",
         ]
         read_only_fields = fields

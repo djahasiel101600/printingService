@@ -6,6 +6,8 @@ from django.core.validators import MinValueValidator
 from django.db import models
 from django.utils.text import slugify
 
+from apps.common.criteria import validate_validation_criteria
+
 from .validators import validate_cover_image, validate_default_spec
 
 
@@ -44,6 +46,16 @@ class Product(models.Model):
     is_featured = models.BooleanField(default=False)
     display_order = models.PositiveIntegerField(default=0)
     default_spec = models.JSONField(default=dict, blank=True, validators=[validate_default_spec])
+    validation_criteria = models.JSONField(
+        default=list,
+        blank=True,
+        validators=[validate_validation_criteria],
+        help_text=(
+            "Pre-order rules the customer must satisfy before this product can be ordered "
+            "(minimum files, accepted types, file size/resolution bounds, required fields). "
+            "An empty list imposes no extra requirements."
+        ),
+    )
     instructions = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

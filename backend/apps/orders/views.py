@@ -32,6 +32,10 @@ from apps.promotions.models import Promotion, PromotionCode, PromotionEvent
 from apps.promotions.services import (
     PromotionError, evaluate_promotion, promotion_line, record_event, reserve_order_promotion,
 )
+from apps.common.criteria import (
+    CriteriaConflictError, criterion_needs_dimensions, criteria_uploads_from_order_files,
+    criteria_uploads_from_validated, evaluate_rules, humanize_rules, merge_rules,
+)
 from apps.activitylog.services import log_activity, model_snapshot
 from apps.printing.models import PrintJob
 from apps.printing.services import (
@@ -208,6 +212,57 @@ def _pricing_failure(request, order: Order, exc: PricingLocked) -> Response:
     return Response({"detail": exc.detail, "code": exc.code}, status=409)
 
 
+def _criteria_field_values(data, guest_data, order_user, per_file) -> dict:
+    """Order-level field snapshot the ``required_fields`` rule checks against.
+
+    Values derivable from the owning account count as satisfied, so registered
+    customers are not asked to re-type what the shop already knows.
+    """
+    instructions = str(data.get("instructions") or data.get("free_text_instructions") or "").strip()
+    if not instructions:
+        for item in per_file if isinstance(per_file, list) else []:
+            if isinstance(item, dict) and str(item.get("free_text_instructions") or "").strip():
+                instructions = str(item["free_text_instructions"]).strip()
+                break
+    return {
+        "guest_name": guest_data.get("guest_name") or (
+            " ".join(part for part in (order_user.first_name, order_user.last_name) if part).strip()
+            if order_user else ""
+        ),
+        "guest_contact_method": guest_data.get("guest_contact_method") or (
+            "email" if order_user and order_user.email else ""
+        ),
+        "guest_contact_value": guest_data.get("guest_contact_value") or (
+            (order_user.email or order_user.phone) if order_user else ""
+        ),
+        "instructions": instructions,
+    }
+
+
+def _quote_criteria_payload(product, promotion_obj):
+    """Merged criteria hints for a quote response: (payload, error_payload)."""
+    try:
+        merged = merge_rules(
+            product.validation_criteria if product is not None else [],
+            promotion_obj.validation_criteria if promotion_obj is not None else [],
+        )
+    except CriteriaConflictError as exc:
+        return None, {"detail": exc.detail, "code": "criteria_conflict"}
+    return {"rules": merged, "hints": humanize_rules(merged)}, None
+
+
+def _criteria_rejection(failures) -> Response:
+    """Structured 400 naming every unmet criterion, matching {detail, code}."""
+    hints = [failure.hint for failure in failures]
+    return Response({
+        "detail": (
+            "This order does not meet the requirements for the selected service "
+            "or promotion: " + " ".join(hints)
+        ),
+        "code": "criteria_not_met",
+        "failures": [failure.as_dict() for failure in failures],
+    }, status=400)
+
 
 class OrderCreateView(APIView):
     """Create an order: upload files + print spec (+ guest contact snapshot)."""
@@ -331,6 +386,28 @@ class OrderCreateView(APIView):
             validated_uploads = validate_upload_batch(files)
         except UploadValidationError as exc:
             return Response(exc.as_dict(), status=400)
+
+        # Pre-order safeguard: merged product + promotion criteria, strictest
+        # bound wins, enforced against the staged uploads and request fields.
+        try:
+            merged_criteria = merge_rules(
+                product.validation_criteria if product is not None else [],
+                promotion_obj.validation_criteria if promotion_obj is not None else [],
+            )
+        except CriteriaConflictError as exc:
+            discard_staged_uploads(item.staged for item in validated_uploads)
+            return Response({"detail": exc.detail, "code": "criteria_conflict"}, status=400)
+        if merged_criteria:
+            failures = evaluate_rules(
+                merged_criteria,
+                uploads=criteria_uploads_from_validated(
+                    validated_uploads, with_dimensions=criterion_needs_dimensions(merged_criteria),
+                ),
+                field_values=_criteria_field_values(request.data, guest_data, order_user, per_file),
+            )
+            if failures:
+                discard_staged_uploads(item.staged for item in validated_uploads)
+                return _criteria_rejection(failures)
 
         created_names = []
         try:
@@ -474,7 +551,14 @@ class QuoteView(APIView):
                 )
             except PromotionError as exc:
                 return Response({"detail": exc.detail, "code": exc.code}, status=409)
-            return Response(_quote_response(quote, evaluation=evaluation))
+            criteria, criteria_error = _quote_criteria_payload(
+                product, evaluation.promotion if evaluation else None,
+            )
+            if criteria_error is not None:
+                return Response(criteria_error, status=400)
+            payload = _quote_response(quote, evaluation=evaluation)
+            payload["criteria"] = criteria
+            return Response(payload)
         if body.get("product_id") is not None or body.get("product_quantity") is not None:
             return Response({"detail": "Catalogue fields require order_mode='catalogue'."}, status=400)
         specs = body.get("files") or [{
@@ -497,7 +581,14 @@ class QuoteView(APIView):
             )
         except PromotionError as exc:
             return Response({"detail": exc.detail, "code": exc.code}, status=409)
-        return Response(_quote_response(quote, evaluation=evaluation))
+        criteria, criteria_error = _quote_criteria_payload(
+            None, evaluation.promotion if evaluation else None,
+        )
+        if criteria_error is not None:
+            return Response(criteria_error, status=400)
+        payload = _quote_response(quote, evaluation=evaluation)
+        payload["criteria"] = criteria
+        return Response(payload)
 
 
 class EstimateThrottle(AnonRateThrottle):
@@ -1594,6 +1685,35 @@ class OrderFileReuploadView(APIView):
             item = validate_upload_batch([upload], existing_size=existing_size)[0]
         except UploadValidationError as exc:
             return Response(exc.as_dict(), status=400)
+
+        # Criteria safeguard: the replacement file must still satisfy the
+        # product/promotion rules attached to this order. File rules only —
+        # order-level fields were enforced when the order was created, and
+        # existing files keep the verdict they got back then (no retroactive
+        # enforcement), so their dimensions are not re-decoded here.
+        reupload_product = getattr(order, "catalogue_product", None)
+        reupload_snapshot = order.promotions.select_related("promotion").first()
+        try:
+            merged_criteria = [
+                rule for rule in merge_rules(
+                    reupload_product.validation_criteria if reupload_product else [],
+                    reupload_snapshot.promotion.validation_criteria if reupload_snapshot else [],
+                )
+                if rule["type"] != "required_fields"
+            ]
+        except CriteriaConflictError as exc:
+            discard_staged_uploads([item.staged])
+            return Response({"detail": exc.detail, "code": "criteria_conflict"}, status=400)
+        if merged_criteria:
+            uploads = criteria_uploads_from_order_files(
+                order.files.exclude(pk=file_pk).exclude(file="")
+            ) + criteria_uploads_from_validated(
+                [item], with_dimensions=criterion_needs_dimensions(merged_criteria),
+            )
+            failures = evaluate_rules(merged_criteria, uploads=uploads)
+            if failures:
+                discard_staged_uploads([item.staged])
+                return _criteria_rejection(failures)
 
         file_type = item.file_type
         spec = getattr(order_file, "specification", None)

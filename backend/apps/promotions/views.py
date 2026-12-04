@@ -1,12 +1,14 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from rest_framework import permissions, status
+from rest_framework import permissions, serializers, status
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from apps.activitylog.services import log_activity
+from apps.common.criteria import validate_validation_criteria
 from apps.pricing.views import IsShopAdmin
 
 from .models import Promotion, PromotionCode, PromotionEvent, PromotionRedemption
@@ -22,6 +24,49 @@ from .services import PromotionError, record_event
 class PromotionEventThrottle(AnonRateThrottle):
     rate = "60/min"
     scope = "promotion_event"
+
+
+class ValidationCriteriaInputSerializer(serializers.Serializer):
+    """``{"validation_criteria": [...]}`` body for the criteria sub-resource."""
+
+    validation_criteria = serializers.ListField(child=serializers.DictField(), allow_empty=True)
+
+    def validate_validation_criteria(self, value):
+        try:
+            validate_validation_criteria(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages) from exc
+        return value
+
+
+class AdminPromotionCriteriaView(APIView):
+    """Focused CRUD for a promotion's pre-order validation criteria.
+
+    ``PUT`` replaces the whole rule list; an empty list clears it. The same
+    field is also writable through the full ``AdminPromotionDetailView``.
+    """
+
+    permission_classes = [permissions.IsAuthenticated, IsShopAdmin]
+
+    def get(self, request, pk):
+        promotion = get_object_or_404(Promotion, pk=pk)
+        return Response({"validation_criteria": promotion.validation_criteria})
+
+    def put(self, request, pk):
+        promotion = get_object_or_404(Promotion, pk=pk)
+        payload = ValidationCriteriaInputSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        before = {"validation_criteria": promotion.validation_criteria}
+        promotion.validation_criteria = payload.validated_data["validation_criteria"]
+        promotion.save(update_fields=["validation_criteria", "updated_at"])
+        log_activity(
+            request.user, "promotion.criteria_update", object_type="promotion",
+            object_repr=promotion.name, object_id=promotion.pk,
+            detail=f"Set {len(promotion.validation_criteria)} validation criteria.",
+            changes={"before": before, "after": {"validation_criteria": promotion.validation_criteria}},
+            request_id=str(getattr(request, "request_id", "") or ""),
+        )
+        return Response({"validation_criteria": promotion.validation_criteria})
 
 
 class ActivePromotionsView(APIView):

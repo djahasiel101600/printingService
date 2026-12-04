@@ -529,3 +529,76 @@ class PromotionAPITests(PromotionTestCase):
         redemptions = admin_client.get("/api/admin/promotions/redemptions/", {"promotion": promotion.pk})
         self.assertEqual(redemptions.status_code, 200)
         self.assertEqual(redemptions.json()[0]["order_tracking_id"], order.tracking_id)
+
+
+class PromotionCriteriaTests(PromotionTestCase):
+    """Admin and public surfaces for promotion-level validation criteria."""
+
+    def setUp(self):
+        self.admin_client = APIClient()
+        self.admin_client.force_authenticate(user=self.admin)
+        self.anon = APIClient()
+
+    def test_model_full_clean_enforces_the_schema(self):
+        promotion = self.promotion(validation_criteria=[{"type": "required_file_type", "accept": []}])
+        with self.assertRaises(Exception):
+            promotion.full_clean()
+
+    def test_admin_patch_round_trip(self):
+        promotion = self.promotion()
+        rules = [{"type": "minimum_files", "value": 2}]
+        response = self.admin_client.patch(
+            f"/api/admin/promotions/{promotion.pk}/",
+            {**{field: getattr(promotion, field) for field in (
+                "name", "benefit_type", "value", "status",
+            )}, "validation_criteria": rules},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        promotion.refresh_from_db()
+        self.assertEqual(promotion.validation_criteria, rules)
+
+    def test_admin_patch_rejects_invalid_rules(self):
+        promotion = self.promotion()
+        response = self.admin_client.patch(
+            f"/api/admin/promotions/{promotion.pk}/",
+            {"validation_criteria": [{"type": "required_fields", "fields": ["password"]}]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        promotion.refresh_from_db()
+        self.assertEqual(promotion.validation_criteria, [])
+
+    def test_criteria_subresource_get_put_clear(self):
+        promotion = self.promotion()
+        url = f"/api/admin/promotions/{promotion.pk}/criteria/"
+        self.assertEqual(self.admin_client.get(url).json(), {"validation_criteria": []})
+        rules = [{"type": "max", "value": 1}]
+        bad = self.admin_client.put(url, {"validation_criteria": rules}, format="json")
+        self.assertEqual(bad.status_code, 400)
+        rules = [{"type": "maximum_file_size", "bytes": 5_000_000}]
+        ok = self.admin_client.put(url, {"validation_criteria": rules}, format="json")
+        self.assertEqual(ok.status_code, 200, ok.content)
+        self.assertEqual(ok.json(), {"validation_criteria": rules})
+        cleared = self.admin_client.put(url, {"validation_criteria": []}, format="json")
+        self.assertEqual(cleared.json(), {"validation_criteria": []})
+        promotion.refresh_from_db()
+        self.assertEqual(promotion.validation_criteria, [])
+
+    def test_criteria_subresource_requires_admin(self):
+        promotion = self.promotion()
+        url = f"/api/admin/promotions/{promotion.pk}/criteria/"
+        self.assertIn(self.anon.get(url).status_code, (401, 403))
+        self.assertIn(
+            self.anon.put(url, {"validation_criteria": []}, format="json").status_code, (401, 403),
+        )
+
+    def test_public_payload_exposes_criteria_hints_source(self):
+        promotion = self.promotion(validation_criteria=[
+            {"type": "required_file_type", "accept": ["image/jpeg"]},
+        ])
+        response = self.anon.get("/api/promotions/active/")
+        self.assertEqual(response.status_code, 200)
+        row = next(item for item in response.json() if item["id"] == promotion.pk)
+        self.assertEqual(row["validation_criteria"], promotion.validation_criteria)
+

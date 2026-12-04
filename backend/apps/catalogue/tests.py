@@ -506,3 +506,112 @@ class CatalogueInHouseCompletionTests(TestCase):
         self.assertEqual(response.status_code, 409)
         self.order.refresh_from_db()
         self.assertEqual(self.order.status, Order.Status.PRINTED_READY)
+
+
+class ProductValidationCriteriaAPITests(TestCase):
+    """Admin CRUD for the pre-order validation criteria attached to products."""
+
+    def setUp(self):
+        User = get_user_model()
+        self.admin = User.objects.create(
+            username="criteria-admin@example.com", email="criteria-admin@example.com",
+            role=User.Role.ADMIN,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.admin)
+        self.anon = APIClient()
+        self.product = Product.objects.create(
+            name="2x2 ID Picture", category="ID photos", price=3000, is_active=True,
+        )
+
+    def test_field_defaults_to_empty_list(self):
+        self.assertEqual(self.product.validation_criteria, [])
+
+    def test_model_full_clean_enforces_the_schema(self):
+        self.product.validation_criteria = [{"type": "maximum_files", "value": 2}]
+        with self.assertRaises(ValidationError):
+            self.product.full_clean()
+
+    def test_admin_patch_round_trip_and_public_exposure(self):
+        rules = [
+            {"type": "minimum_files", "value": 1},
+            {"type": "required_file_type", "accept": ["image/jpeg", "image/png"]},
+        ]
+        response = self.client.patch(
+            f"/api/admin/catalogue/products/{self.product.id}/",
+            {"validation_criteria": rules}, format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.validation_criteria, rules)
+        public = self.anon.get(f"/api/catalogue/products/{self.product.slug}/")
+        self.assertEqual(public.status_code, 200)
+        self.assertEqual(public.json()["validation_criteria"], rules)
+
+    def test_admin_patch_rejects_invalid_rules(self):
+        response = self.client.patch(
+            f"/api/admin/catalogue/products/{self.product.id}/",
+            {"validation_criteria": [{"type": "minimum_files", "value": 0}]}, format="json",
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.validation_criteria, [])
+
+    def test_criteria_subresource_get_put_and_clear(self):
+        url = f"/api/admin/catalogue/products/{self.product.id}/criteria/"
+        rules = [{"type": "min_resolution", "width": 600, "height": 600}]
+        self.assertEqual(self.client.get(url).json(), {"validation_criteria": []})
+        put = self.client.put(url, {"validation_criteria": rules}, format="json")
+        self.assertEqual(put.status_code, 200, put.content)
+        self.assertEqual(put.json(), {"validation_criteria": rules})
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.validation_criteria, rules)
+        # PUT with an empty list is the documented "delete" operation.
+        cleared = self.client.put(url, {"validation_criteria": []}, format="json")
+        self.assertEqual(cleared.status_code, 200)
+        self.assertEqual(cleared.json(), {"validation_criteria": []})
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.validation_criteria, [])
+
+    def test_criteria_subresource_rejects_bad_payloads(self):
+        url = f"/api/admin/catalogue/products/{self.product.id}/criteria/"
+        for body in (
+            {"validation_criteria": [{"type": "unknown_rule"}]},
+            {"validation_criteria": "not-a-list"},
+            {"validation_criteria": [{"type": "minimum_files", "value": 1},
+                                     {"type": "minimum_files", "value": 2}]},
+        ):
+            with self.subTest(body=body):
+                response = self.client.put(url, body, format="json")
+                self.assertEqual(response.status_code, 400, response.content)
+
+    def test_non_admin_cannot_manage_criteria(self):
+        url = f"/api/admin/catalogue/products/{self.product.id}/criteria/"
+        # Anonymous requests get the DRF 401 challenge; authenticated
+        # non-admins get 403. Both must be rejected.
+        self.assertIn(self.anon.get(url).status_code, (401, 403))
+        self.assertIn(
+            self.anon.put(url, {"validation_criteria": []}, format="json").status_code,
+            (401, 403),
+        )
+        User = get_user_model()
+        customer = User.objects.create(
+            username="criteria-customer@example.com", email="criteria-customer@example.com",
+            role=User.Role.CLIENT,
+        )
+        customer_client = APIClient()
+        customer_client.force_authenticate(user=customer)
+        self.assertEqual(customer_client.get(url).status_code, 403)
+        self.assertEqual(
+            customer_client.put(url, {"validation_criteria": []}, format="json").status_code,
+            403,
+        )
+
+    def test_criteria_update_is_audited(self):
+        self.client.put(
+            f"/api/admin/catalogue/products/{self.product.id}/criteria/",
+            {"validation_criteria": [{"type": "minimum_files", "value": 2}]}, format="json",
+        )
+        self.assertTrue(ActivityLog.objects.filter(
+            action="catalogue.product.criteria_update", object_id=self.product.id,
+        ).exists())

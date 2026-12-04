@@ -4,6 +4,7 @@ import { Loader2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import CriteriaEditor from "@/components/CriteriaEditor";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -33,7 +34,7 @@ import {
   updatePromotion,
   updatePromotionCode,
 } from "@/lib/promotions";
-import type { AdminPromotion, CatalogueProduct } from "@/lib/types";
+import type { AdminPromotion, CatalogueProduct, ValidationCriterion } from "@/lib/types";
 import { formatPeso } from "@/lib/utils";
 
 interface PromotionFormProps {
@@ -82,6 +83,7 @@ export default function PromotionForm({ open, promotion, products, onClose, onSa
     banner_text: "",
     terms_text: "",
     cta_label: "Claim this offer",
+    validation_criteria: [] as ValidationCriterion[],
   });
   const [newCode, setNewCode] = useState("");
   const [codeLimit, setCodeLimit] = useState("");
@@ -117,6 +119,7 @@ export default function PromotionForm({ open, promotion, products, onClose, onSa
       banner_text: promotion?.banner_text ?? "",
       terms_text: promotion?.terms_text ?? "",
       cta_label: promotion?.cta_label || "Claim this offer",
+      validation_criteria: promotion?.validation_criteria ?? [],
     });
     setNewCode("");
     setCodeLimit("");
@@ -153,6 +156,7 @@ export default function PromotionForm({ open, promotion, products, onClose, onSa
         banner_text: form.banner_text.trim(),
         terms_text: form.terms_text.trim(),
         cta_label: form.cta_label.trim() || "Claim this offer",
+        validation_criteria: form.validation_criteria,
       };
       return promotion ? updatePromotion(promotion.id, payload) : createPromotion(payload);
     },
@@ -237,6 +241,14 @@ export default function PromotionForm({ open, promotion, products, onClose, onSa
             <div className="space-y-2"><Label htmlFor="banner-text">Homepage banner</Label><Input id="banner-text" value={form.banner_text} onChange={(event) => field("banner_text", event.target.value)} /></div>
             <div className="space-y-2"><Label htmlFor="terms-text">Offer terms</Label><Textarea id="terms-text" value={form.terms_text} onChange={(event) => field("terms_text", event.target.value)} rows={3} /></div>
             <div className="space-y-2"><Label htmlFor="cta-label">Button label</Label><Input id="cta-label" value={form.cta_label} onChange={(event) => field("cta_label", event.target.value)} /></div>
+          </div>
+          <div className="space-y-3 border-t pt-5">
+            <CriteriaEditor
+              rules={form.validation_criteria}
+              onChange={(rules) => field("validation_criteria", rules)}
+              disabled={saveMutation.isPending}
+              idPrefix="promotion-criteria"
+            />
           </div>
           {promotion && (
             <div className="space-y-3 border-t pt-5">

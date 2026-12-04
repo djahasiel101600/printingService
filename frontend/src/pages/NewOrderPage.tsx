@@ -42,7 +42,12 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/components/auth";
-import { api, apiErrorMessage, saveGuestOrder } from "@/lib/api";
+import { api, apiErrorMessage, criteriaFailures, saveGuestOrder } from "@/lib/api";
+import {
+  checkCriteria,
+  mergeCriteria,
+  measureImageDimensions,
+} from "@/lib/criteria";
 import {
   colorModeLabel,
   formatBytes,
@@ -143,6 +148,8 @@ interface FormErrors {
   product?: string;
   quantity?: string;
   quote?: string;
+  /** Product/promotion validation criteria the current upload violates. */
+  criteria?: string;
   name?: string;
   value?: string;
 }
@@ -449,6 +456,7 @@ export default function NewOrderPage({
       product: undefined,
       quantity: undefined,
       quote: undefined,
+      criteria: undefined,
     }));
     if (mode === "catalogue" && files.length > 1) {
       setErrors((prev) => ({
@@ -462,7 +470,7 @@ export default function NewOrderPage({
     setCatalogueProductId(id);
     const product = catalogueProducts.find((item) => String(item.id) === id);
     if (product) setCatalogueQuantity(String(product.min_quantity));
-    setErrors((prev) => ({ ...prev, product: undefined, quantity: undefined, quote: undefined }));
+    setErrors((prev) => ({ ...prev, product: undefined, quantity: undefined, quote: undefined, criteria: undefined }));
   }
 
   const submitMutation = useMutation({
@@ -534,6 +542,14 @@ export default function NewOrderPage({
       });
     },
     onError: (err) => {
+      // Structured criteria rejection: show each unmet rule and re-gate submit.
+      const failures = criteriaFailures(err);
+      if (failures && failures.length > 0) {
+        const message = failures.map((failure) => failure.hint).join(" ");
+        setErrors((prev) => ({ ...prev, criteria: message }));
+        toast.error(message);
+        return;
+      }
       toast.error(apiErrorMessage(err));
     },
     onSettled: () => setUploadPct(null),
@@ -573,6 +589,9 @@ export default function NewOrderPage({
       }
     }
     if (accepted.length > 0) {
+      // Start resolving image dimensions now so min_resolution rules can gate
+      // submit (and re-render via validate) as soon as decoding finishes.
+      accepted.forEach(measureImageDimensions);
       if (isCatalogue) {
         setFiles(accepted.slice(0, 1));
         if (accepted.length > 1 || files.length > 0) {
@@ -583,7 +602,7 @@ export default function NewOrderPage({
       } else {
         setFiles((prev) => [...prev, ...accepted]);
       }
-      setErrors((prev) => ({ ...prev, files: undefined }));
+      setErrors((prev) => ({ ...prev, files: undefined, criteria: undefined }));
     }
     if (rejected.length > 0) {
       toast.error(
@@ -640,6 +659,25 @@ export default function NewOrderPage({
           ? "We couldn't load the fixed price. Try again before placing the order."
           : "Wait for the fixed price to load before placing the order.";
       }
+      // Pre-order requirements: prefer the server-merged quote rules; the
+      // product's own list is the fallback while the quote is still loading.
+      const criteriaRules =
+        quote?.criteria?.rules ??
+        (selectedProduct
+          ? (() => {
+              try {
+                return mergeCriteria(selectedProduct.validation_criteria ?? []);
+              } catch {
+                return [];
+              }
+            })()
+          : []);
+      if (criteriaRules.length > 0 && files.length > 0) {
+        const { failures } = checkCriteria(criteriaRules, files);
+        if (failures.length > 0) {
+          next.criteria = failures.map((failure) => failure.hint).join(" ");
+        }
+      }
     } else if (files.length === 0) {
       next.files = "Add at least one file to print.";
     }
@@ -675,10 +713,11 @@ export default function NewOrderPage({
       toast.error(
         adminMode && !selectedCustomer && (next.name || next.value)
           ? "Select a registered customer, or enter the customer's name and contact details."
-          : "Please fix the highlighted fields.",
+          : next.criteria
+            || "Please fix the highlighted fields.",
       );
       // Move focus to the first problem so keyboard and screen-reader users land on it.
-      const firstId = next.files
+      const firstId = next.files || next.criteria
         ? "file-upload"
         : next.product
           ? "catalogue-product"
@@ -732,7 +771,7 @@ export default function NewOrderPage({
       ? [
           { label: "Choose a catalogue service", done: !!selectedProduct },
           { label: "Set a valid quantity", done: catalogueQuantityIsValid },
-          { label: "Add one source file", done: files.length === 1 },
+          { label: "Add one source file", done: files.length === 1 && !errors.criteria },
           { label: "Confirm the fixed price", done: !!quote && !catalogueQuoteQuery.isError },
         ]
       : [{ label: "Add your files", done: files.length > 0 }]),
@@ -824,7 +863,12 @@ export default function NewOrderPage({
                 productId={catalogueProductId}
                 quantity={catalogueQuantity}
                 instructions={catalogueInstructions}
-                errors={{ product: errors.product, quantity: errors.quantity, quote: errors.quote }}
+                errors={{
+                  product: errors.product,
+                  quantity: errors.quantity,
+                  quote: errors.quote,
+                  criteria: errors.criteria,
+                }}
                 quote={catalogueQuoteQuery.data ?? null}
                 quoteLoading={catalogueQuoteQuery.isFetching}
                 quoteError={catalogueQuoteQuery.error}
@@ -922,6 +966,16 @@ export default function NewOrderPage({
                     className="text-sm text-destructive"
                   >
                     {errors.files}
+                  </p>
+                )}
+                {errors.criteria && (
+                  <p
+                    id="criteria-error"
+                    role="alert"
+                    className="text-sm text-destructive"
+                  >
+                    This service has requirements your files don&apos;t meet yet:{" "}
+                    {errors.criteria}
                   </p>
                 )}
                 {files.length > 0 && (

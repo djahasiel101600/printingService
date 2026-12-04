@@ -1,1 +1,0 @@
-Client-side React application for the PrintEasy printing service, providing customer order flows, guest tracking, and admin/staff dashboards served by nginx.

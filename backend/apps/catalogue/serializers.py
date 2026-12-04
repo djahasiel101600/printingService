@@ -4,6 +4,8 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from rest_framework import serializers
 
+from apps.common.criteria import validate_validation_criteria
+
 from .models import Product
 from .services import unique_slug
 from .validators import validate_cover_image, validate_default_spec
@@ -23,7 +25,8 @@ class ProductSerializer(serializers.ModelSerializer):
             "id", "slug", "name", "description", "cover_image", "cover_image_url",
             "category", "price", "price_peso", "unit_label", "min_quantity", "max_quantity",
             "is_active", "is_featured",
-            "display_order", "default_spec", "instructions", "created_at", "updated_at",
+            "display_order", "default_spec", "validation_criteria", "instructions",
+            "created_at", "updated_at",
         ]
         read_only_fields = ["slug", "created_at", "updated_at"]
 
@@ -58,6 +61,13 @@ class ProductSerializer(serializers.ModelSerializer):
             if hasattr(exc, "message_dict"):
                 raise serializers.ValidationError(exc.message_dict) from exc
             raise serializers.ValidationError(exc.messages) from exc
+
+    def validate_validation_criteria(self, value):
+        try:
+            validate_validation_criteria(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages) from exc
+        return value
 
     def validate(self, attrs):
         instance = self.instance

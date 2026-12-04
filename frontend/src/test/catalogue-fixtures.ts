@@ -35,6 +35,7 @@ export const catalogueProduct: CatalogueProduct = {
     collate: true,
   },
   instructions: "Upload a clear photo. The shop prepares the 2x2 layout.",
+  validation_criteria: [],
   created_at: "2026-01-01T08:00:00Z",
   updated_at: "2026-01-01T08:00:00Z",
 };

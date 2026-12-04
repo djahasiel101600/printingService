@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: frontend
-title: PrintEasy Frontend (Vite/React Client)
+title: PrintEasy Frontend SPA (Vite + React)
 scope:
     - frontend/
 source_files: []

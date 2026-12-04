@@ -174,6 +174,55 @@ export interface PrintJob {
 
 export type OrderMode = "custom" | "catalogue";
 
+/** MIME types the backend criteria engine accepts for required_file_type rules. */
+export const CRITERIA_ALLOWED_MIME_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "text/plain",
+  "text/markdown",
+  "text/csv",
+] as const;
+
+export type CriteriaOrderField =
+  | "guest_name"
+  | "guest_contact_method"
+  | "guest_contact_value"
+  | "instructions";
+
+/**
+ * One admin-configurable pre-order rule. Mirrors apps/common/criteria.py —
+ * at most one rule of each type may be attached to a product or promotion.
+ */
+export type ValidationCriterion =
+  | { type: "minimum_files"; value: number; message?: string }
+  | { type: "required_file_type"; accept: string[]; message?: string }
+  | { type: "minimum_file_size"; bytes: number; message?: string }
+  | { type: "maximum_file_size"; bytes: number; message?: string }
+  | { type: "min_resolution"; width: number; height: number; message?: string }
+  | { type: "required_fields"; fields: CriteriaOrderField[]; message?: string };
+
+export type ValidationCriterionType = ValidationCriterion["type"];
+
+/** One unmet rule inside the backend's `criteria_not_met` 400 body. */
+export interface CriterionFailure {
+  type: ValidationCriterionType | string;
+  required: unknown;
+  actual: unknown;
+  hint: string;
+}
+
+/** Server-merged criteria delivered with every quote response. */
+export interface QuoteCriteria {
+  rules: ValidationCriterion[];
+  hints: string[];
+}
+
 export type CatalogueDefaultSpec = Partial<
   Omit<PrintSpecification, "id" | "order_file" | "free_text_instructions">
 >;
@@ -195,6 +244,7 @@ export interface CatalogueProduct {
   is_featured: boolean;
   display_order: number;
   default_spec: CatalogueDefaultSpec;
+  validation_criteria: ValidationCriterion[];
   instructions: string;
   created_at: string;
   updated_at: string;
@@ -213,6 +263,7 @@ export interface CatalogueProductPayload {
   is_featured: boolean;
   display_order: number;
   default_spec: CatalogueDefaultSpec;
+  validation_criteria: ValidationCriterion[];
   instructions: string;
   /** New upload, null to remove, or omitted to keep the current cover. */
   cover_image?: File | null;
@@ -355,6 +406,8 @@ export interface Quote {
   subtotal: number;
   subtotal_peso: number;
   min_partial_peso: number;
+  /** Merged product+promotion requirements; present on catalogue/custom quotes. */
+  criteria?: QuoteCriteria | null;
 }
 
 export interface AppliedPromotion {
@@ -401,6 +454,7 @@ export interface Promotion {
   banner_text: string;
   terms_text: string;
   cta_label: string;
+  validation_criteria: ValidationCriterion[];
   is_live: boolean;
   remaining?: number | null;
 }

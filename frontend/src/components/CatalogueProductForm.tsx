@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ImagePlus, Loader2, Trash2 } from "lucide-react";
+import { ImagePlus, Info, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
+import CriteriaEditor from "@/components/CriteriaEditor";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -44,6 +45,7 @@ import type {
   CatalogueDefaultSpec,
   CatalogueProduct,
   CatalogueProductPayload,
+  ValidationCriterion,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -73,6 +75,7 @@ interface ProductFormState {
   is_active: boolean;
   is_featured: boolean;
   default_spec: CatalogueDefaultSpec;
+  validation_criteria: ValidationCriterion[];
   instructions: string;
 }
 
@@ -91,6 +94,7 @@ function formFromProduct(product: CatalogueProduct | null): ProductFormState {
     is_active: product?.is_active ?? true,
     is_featured: product?.is_featured ?? false,
     default_spec: { ...EMPTY_SPEC, ...product?.default_spec },
+    validation_criteria: product?.validation_criteria ?? [],
     instructions: product?.instructions ?? "",
   };
 }
@@ -146,6 +150,7 @@ export function catalogueProductPayload(
     is_active: form.is_active,
     is_featured: form.is_featured,
     default_spec: { ...form.default_spec, copies: 1 },
+    validation_criteria: form.validation_criteria,
     instructions: form.instructions.trim(),
   };
   return { payload, errors };
@@ -369,6 +374,47 @@ export default function CatalogueProductForm({
                   Remove cover photo
                 </Button>
               )}
+              <div className="space-y-2 rounded-md bg-muted/40 p-3">
+                <p className="flex items-center gap-1.5 text-xs font-medium">
+                  <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                  Cover photo layout guide
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Recommended 1600×1200 px (4:3 landscape); minimum 1200×900. JPEG, PNG, or WebP
+                  under 5 MB. Covers are cropped to fill, so keep the subject centered with about
+                  10% edge-safe margin and no text in the outer band.
+                </p>
+                <div className="flex flex-wrap items-end gap-4">
+                  <figure className="space-y-1">
+                    <div className="h-24 w-32 overflow-hidden rounded-md border bg-background">
+                      {displayedCoverUrl ? (
+                        <img src={displayedCoverUrl} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        <div className="flex h-full items-center justify-center text-[10px] text-muted-foreground">
+                          4:3 card
+                        </div>
+                      )}
+                    </div>
+                    <figcaption className="text-[10px] text-muted-foreground">
+                      Desktop card · 4:3 tile
+                    </figcaption>
+                  </figure>
+                  <figure className="space-y-1">
+                    <div className="h-16 w-full max-w-72 overflow-hidden rounded-md border bg-background">
+                      {displayedCoverUrl ? (
+                        <img src={displayedCoverUrl} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        <div className="flex h-full items-center justify-center text-[10px] text-muted-foreground">
+                          banner strip
+                        </div>
+                      )}
+                    </div>
+                    <figcaption className="text-[10px] text-muted-foreground">
+                      Mobile banner · wide crop
+                    </figcaption>
+                  </figure>
+                </div>
+              </div>
               <FieldError id="product-cover-error" message={coverError} />
             </div>
             <div className="space-y-1.5">
@@ -559,6 +605,15 @@ export default function CatalogueProductForm({
               ))}
             </div>
           </fieldset>
+
+          <div className="space-y-3 border-t pt-5">
+            <CriteriaEditor
+              rules={form.validation_criteria}
+              onChange={(rules) => update("validation_criteria", rules)}
+              disabled={saveMutation.isPending}
+              idPrefix="product-criteria"
+            />
+          </div>
         </form>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saveMutation.isPending}>

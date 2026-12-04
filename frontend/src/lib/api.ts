@@ -1,7 +1,7 @@
 import axios from "axios";
 import type { AxiosError, AxiosRequestConfig, InternalAxiosRequestConfig } from "axios";
 
-import type { CurrentUser } from "@/lib/types";
+import type { CriterionFailure, CurrentUser } from "@/lib/types";
 
 declare module "axios" {
   interface AxiosRequestConfig {
@@ -248,4 +248,21 @@ export function apiErrorMessage(error: unknown): string {
     if (error.code === "ERR_NETWORK") return "Cannot reach the print server.";
   }
   return "Something went wrong. Please try again.";
+}
+
+/**
+ * Per-rule failures from a backend `criteria_not_met` / `criteria_conflict`
+ * rejection. Returns null for unrelated errors so callers keep their generic
+ * message via `apiErrorMessage`.
+ */
+export function criteriaFailures(error: unknown): CriterionFailure[] | null {
+  if (!axios.isAxiosError(error)) return null;
+  const data = error.response?.data as Record<string, unknown> | undefined;
+  if (data?.code !== "criteria_not_met" || !Array.isArray(data.failures)) return null;
+  return (data.failures as unknown[]).filter(
+    (failure): failure is CriterionFailure =>
+      typeof failure === "object" &&
+      failure !== null &&
+      typeof (failure as CriterionFailure).hint === "string",
+  );
 }

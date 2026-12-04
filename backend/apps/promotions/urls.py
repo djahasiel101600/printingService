@@ -4,6 +4,7 @@ from .views import (
     ActivePromotionsView,
     AdminPromotionCodeDetailView,
     AdminPromotionCodeListCreateView,
+    AdminPromotionCriteriaView,
     AdminPromotionDetailView,
     AdminPromotionListCreateView,
     AdminPromotionRedemptionsView,
@@ -18,6 +19,7 @@ urlpatterns = [
     path("admin/promotions/", AdminPromotionListCreateView.as_view(), name="admin-promotion-list"),
     path("admin/promotions/redemptions/", AdminPromotionRedemptionsView.as_view(), name="admin-promotion-redemptions"),
     path("admin/promotions/<int:pk>/codes/", AdminPromotionCodeListCreateView.as_view(), name="admin-promotion-codes"),
+    path("admin/promotions/<int:pk>/criteria/", AdminPromotionCriteriaView.as_view(), name="admin-promotion-criteria"),
     path("admin/promotions/codes/<int:pk>/", AdminPromotionCodeDetailView.as_view(), name="admin-promotion-code-detail"),
     path("admin/promotions/<int:pk>/", AdminPromotionDetailView.as_view(), name="admin-promotion-detail"),
 ]

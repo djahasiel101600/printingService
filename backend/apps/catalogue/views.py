@@ -1,12 +1,28 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Q
 from rest_framework import filters, generics, mixins, permissions, serializers, viewsets
+from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.activitylog.services import log_activity, model_snapshot
+from apps.common.criteria import validate_validation_criteria
 from apps.pricing.views import IsShopAdmin
 
 from .models import Product
 from .serializers import ProductSerializer
+
+
+class ValidationCriteriaInputSerializer(serializers.Serializer):
+    """``{"validation_criteria": [...]}`` body for the criteria sub-resource."""
+
+    validation_criteria = serializers.ListField(child=serializers.DictField(), allow_empty=True)
+
+    def validate_validation_criteria(self, value):
+        try:
+            validate_validation_criteria(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages) from exc
+        return value
 
 
 class PublicProductQuerysetMixin:
@@ -53,7 +69,8 @@ class AdminProductViewSet(mixins.CreateModelMixin, mixins.ListModelMixin,
     SNAPSHOT_FIELDS = (
         "name", "slug", "description", "category", "price", "unit_label",
         "min_quantity", "max_quantity", "is_active", "is_featured",
-        "display_order", "default_spec", "instructions", "cover_image",
+        "display_order", "default_spec", "validation_criteria", "instructions",
+        "cover_image",
     )
 
     def _audit_failure(self, exc, *, instance=None):
@@ -137,3 +154,29 @@ class AdminProductViewSet(mixins.CreateModelMixin, mixins.ListModelMixin,
     def destroy(self, request, *args, **kwargs):
         self.perform_destroy(self.get_object())
         return Response(status=204)
+
+    @action(detail=True, methods=["get", "put"], url_path="criteria")
+    def criteria(self, request, pk=None):
+        """Focused CRUD for the product's pre-order validation criteria.
+
+        ``PUT`` replaces the whole rule list; ``PUT`` with an empty list clears
+        it (equivalent to delete). Full payloads stay valid through
+        ``ProductSerializer`` too — this endpoint just avoids rewriting the
+        rest of the product record.
+        """
+        product = self.get_object()
+        if request.method.lower() == "get":
+            return Response({"validation_criteria": product.validation_criteria})
+        payload = ValidationCriteriaInputSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        before = model_snapshot(product, ("validation_criteria",))
+        product.validation_criteria = payload.validated_data["validation_criteria"]
+        product.save(update_fields=["validation_criteria", "updated_at"])
+        log_activity(
+            request.user, "catalogue.product.criteria_update", object_type="catalogue_product",
+            object_repr=product.name, object_id=product.pk,
+            detail=f"Set {len(product.validation_criteria)} validation criteria.",
+            changes={"before": before, "after": model_snapshot(product, ("validation_criteria",))},
+            request_id=str(getattr(request, "request_id", "") or ""),
+        )
+        return Response({"validation_criteria": product.validation_criteria})
