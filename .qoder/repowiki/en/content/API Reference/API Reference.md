@@ -11,7 +11,17 @@
 - [backend/apps/payments/views.py](file://backend/apps/payments/views.py)
 - [backend/apps/pricing/urls.py](file://backend/apps/pricing/urls.py)
 - [backend/apps/pricing/views.py](file://backend/apps/pricing/views.py)
+- [frontend/src/lib/constants.ts](file://frontend/src/lib/constants.ts)
+- [frontend/src/components/StatusBadge.tsx](file://frontend/src/components/StatusBadge.tsx)
+- [frontend/src/components/OrderStatusBanner.tsx](file://frontend/src/components/OrderStatusBanner.tsx)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Updated status display documentation to reflect semantic color token system improvements
+- Added information about consistent status color presentation across the application
+- Enhanced status response documentation with semantic tone information
+- Updated troubleshooting section to include status color consistency guidance
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -26,6 +36,8 @@
 
 ## Introduction
 This document provides a comprehensive REST API reference for the printing service. It covers authentication endpoints for JWT token management, order management APIs (CRUD and status transitions), payment processing endpoints for QR Ph integration, pricing calculation APIs, and printing service endpoints. It also documents webhook endpoints for payment confirmations, health check endpoints, and administrative APIs. Each endpoint includes HTTP methods, URL patterns, request/response schemas, authentication requirements, parameter validation rules, error responses, and rate limiting information where applicable.
+
+**Updated** Status display now uses semantic color tokens (info, progress, success, attention, danger) ensuring consistent visual presentation across all client applications when themes change.
 
 ## Project Structure
 The backend is organized into feature apps:
@@ -80,6 +92,8 @@ PR_URLS --> PR_VIEWS
 - Payments: QR Ph checkout with PayMongo, webhook verification, settings, sales dashboards, and dev-only simulation.
 - Pricing: Public read and admin write for global pricing knobs; CRUD for price rules.
 - Printing: Epson device info, capabilities, auth flow helpers, connection tests, and print job sync/list.
+
+**Updated** Status display now uses semantic color tokens ensuring consistent visual presentation across all client applications.
 
 **Section sources**
 - [backend/apps/orders/views.py](file://backend/apps/orders/views.py)
@@ -193,7 +207,7 @@ Payments-->>Webhook : 200 Received
 - List My Orders
   - GET /orders/mine/
     - Auth: IsAuthenticated.
-    - Response: Paginated list of current user’s orders.
+    - Response: Paginated list of current user's orders.
 
 - Track Order
   - POST /orders/track/
@@ -275,6 +289,8 @@ Payments-->>Webhook : 200 Received
 - Admin Resubmit
   - POST /admin/orders/<pk>/resubmit/
     - Auth: IsAuthenticated + IsShopAdmin.
+
+**Updated** Order status responses now consistently use semantic color tokens for display, ensuring theme consistency across all client applications.
 
 **Section sources**
 - [backend/apps/orders/urls.py](file://backend/apps/orders/urls.py)
@@ -457,11 +473,19 @@ Pricing["Pricing Views"] --> Settings["PricingSettings"]
   - Ensure order status is DRAFT or AWAITING_PAYMENT and processing_status is ready before checkout.
 - Invalid Promotion Codes
   - Promotion lookup returns 404 if not found; ensure valid identifier or code.
+- **Status Display Issues**
+  - Status colors now use semantic tokens (info, progress, success, attention, danger) instead of hardcoded values. If status colors appear inconsistent, verify that client applications are using the latest status badge components that consume semantic tokens from constants.ts.
+  - All status displays should automatically adapt to theme changes without requiring code updates.
+
+**Updated** Added guidance for status display consistency issues related to the new semantic color token system.
 
 **Section sources**
 - [backend/apps/printing/views.py](file://backend/apps/printing/views.py)
 - [backend/apps/payments/views.py](file://backend/apps/payments/views.py)
 - [backend/apps/orders/views.py](file://backend/apps/orders/views.py)
+- [frontend/src/lib/constants.ts](file://frontend/src/lib/constants.ts)
 
 ## Conclusion
-This API reference consolidates the printing service’s endpoints across authentication, orders, payments, pricing, and printing domains. It emphasizes secure authentication, robust validation, clear error signaling, and operational tooling such as connection tests and webhooks. Clients should respect throttling limits, handle error codes, and use admin endpoints for configuration and diagnostics.
+This API reference consolidates the printing service's endpoints across authentication, orders, payments, pricing, and printing domains. It emphasizes secure authentication, robust validation, clear error signaling, and operational tooling such as connection tests and webhooks. Clients should respect throttling limits, handle error codes, and use admin endpoints for configuration and diagnostics.
+
+**Updated** The status display system now uses semantic color tokens ensuring consistent visual presentation across all client applications, making theme changes seamless and maintaining accessibility standards throughout the application.

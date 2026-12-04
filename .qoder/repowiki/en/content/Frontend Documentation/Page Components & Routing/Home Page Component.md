@@ -3,6 +3,7 @@
 <cite>
 **Referenced Files in This Document**
 - [HomePage.tsx](file://frontend/src/pages/HomePage.tsx)
+- [button.tsx](file://frontend/src/components/ui/button.tsx)
 - [catalogue.ts](file://frontend/src/lib/catalogue.ts)
 - [promotions.ts](file://frontend/src/lib/promotions.ts)
 - [utils.ts](file://frontend/src/lib/utils.ts)
@@ -10,25 +11,33 @@
 - [index.css](file://frontend/src/index.css)
 </cite>
 
+## Update Summary
+**Changes Made**
+- Updated branding system documentation to reflect new brand gradients, gold accents, and consistent component styling
+- Added detailed coverage of brand CSS classes and design tokens
+- Enhanced documentation of the visual design system integration
+- Updated component styling references to include brand-specific implementations
+
 ## Table of Contents
 1. [Introduction](#introduction)
 2. [Project Structure](#project-structure)
 3. [Core Components](#core-components)
 4. [Architecture Overview](#architecture-overview)
 5. [Detailed Component Analysis](#detailed-component-analysis)
-6. [Dependency Analysis](#dependency-analysis)
-7. [Performance Considerations](#performance-considerations)
-8. [Troubleshooting Guide](#troubleshooting-guide)
-9. [Conclusion](#conclusion)
+6. [Brand System Integration](#brand-system-integration)
+7. [Dependency Analysis](#dependency-analysis)
+8. [Performance Considerations](#performance-considerations)
+9. [Troubleshooting Guide](#troubleshooting-guide)
+10. [Conclusion](#conclusion)
 
 ## Introduction
-This document explains the HomePage component, the main landing page for the printing service. It covers the hero section with shop information and call-to-action buttons, the “How it works” four-step guide, promotional banner integration, catalogue services showcase, data fetching patterns using React Query, responsive design with Tailwind CSS, embedded walkthrough video, shop location display with Google Maps embed, sample order slip visualization, and accessibility features including ARIA labels and semantic HTML structure.
+This document explains the HomePage component, the main landing page for the printing service. It covers the hero section with shop information and call-to-action buttons, the "How it works" four-step guide, promotional banner integration, catalogue services showcase, data fetching patterns using React Query, responsive design with Tailwind CSS, embedded walkthrough video, shop location display with Google Maps embed, sample order slip visualization, and accessibility features including ARIA labels and semantic HTML structure. The component now incorporates a comprehensive brand system featuring royal blue gradients, gold accents, and consistent design tokens throughout the interface.
 
 ## Project Structure
 The HomePage is a single-page React component that composes several sections:
 - Promotional banner (conditional)
 - Hero section with shop info and CTAs
-- “How it works” steps with an embedded walkthrough video
+- "How it works" steps with an embedded walkthrough video
 - Catalogue services showcase
 - Visit the shop section with image, details, and Google Maps embed
 - Closing CTA section
@@ -42,38 +51,42 @@ A --> E["Utilities<br/>cn(), formatPeso()"]
 A --> F["Static assets<br/>SHOP, SHOP_PHOTO, WALKTHROUGH_EMBED_URL"]
 B --> G["/promotions/active/"]
 C --> H["/catalogue/products/"]
+D --> I["Brand system<br/>gradients, gold accents"]
+E --> J["CSS variables<br/>brand tokens"]
 ```
 
 **Diagram sources**
 - [HomePage.tsx:149-160](file://frontend/src/pages/HomePage.tsx#L149-L160)
 - [promotions.ts:45-48](file://frontend/src/lib/promotions.ts#L45-L48)
 - [catalogue.ts:79-89](file://frontend/src/lib/catalogue.ts#L79-L89)
+- [button.tsx:16-22](file://frontend/src/components/ui/button.tsx#L16-L22)
 
 **Section sources**
-- [HomePage.tsx:1-557](file://frontend/src/pages/HomePage.tsx#L1-L557)
+- [HomePage.tsx:1-561](file://frontend/src/pages/HomePage.tsx#L1-L561)
 
 ## Core Components
-- Promotional banner: Displays the first active promotion if available, linking to its offer page.
-- Hero section: Headline, description, primary and secondary CTAs, assurance list, and shop location text. Includes a decorative sample order slip.
-- How it works: Four ordered steps with icons and descriptions; includes a sticky walkthrough video panel.
-- Catalogue services: Grid of product cards fetched via React Query, with featured highlighting, pricing, and quick-order links.
-- Visit the shop: Storefront image, owner/address details, “Open in Maps” link, and an embedded Google Map iframe.
-- Closing CTA: Final call to action to start an order.
+- Promotional banner: Displays the first active promotion if available, linking to its offer page with brand gradient styling.
+- Hero section: Headline, description, primary and secondary CTAs, assurance list, and shop location text. Includes a decorative sample order slip with brand styling.
+- How it works: Four ordered steps with icons and descriptions; includes a sticky walkthrough video panel with brand gradient step indicators.
+- Catalogue services: Grid of product cards fetched via React Query, with featured highlighting, pricing, and quick-order links using brand shadows and borders.
+- Visit the shop: Storefront image, owner/address details, "Open in Maps" link, and an embedded Google Map iframe.
+- Closing CTA: Final call to action to start an order with brand gradient background.
 
 Key implementation highlights:
 - Data fetching uses React Query with explicit query keys and retry disabled for these endpoints.
 - Responsive layout relies on Tailwind utility classes and theme tokens defined in CSS variables.
 - Accessibility is addressed through ARIA attributes, semantic elements, and descriptive titles.
+- Brand system integration provides consistent visual language across all components.
 
 **Section sources**
-- [HomePage.tsx:149-557](file://frontend/src/pages/HomePage.tsx#L149-L557)
+- [HomePage.tsx:149-561](file://frontend/src/pages/HomePage.tsx#L149-L561)
 
 ## Architecture Overview
 The HomePage orchestrates UI composition and data fetching. It consumes two external services:
 - Promotions API for active promotions
 - Catalogue API for all products
 
-It renders conditional content based on loading and error states, and integrates third-party resources (walkthrough video and Google Maps).
+It renders conditional content based on loading and error states, and integrates third-party resources (walkthrough video and Google Maps). The component leverages a comprehensive brand system for consistent visual styling.
 
 ```mermaid
 sequenceDiagram
@@ -82,6 +95,7 @@ participant HP as "HomePage"
 participant RQ as "React Query"
 participant Promo as "Promotions API"
 participant Cat as "Catalogue API"
+participant Brand as "Brand System"
 User->>HP : Navigate to Home
 HP->>RQ : useQuery("active-promotions")
 RQ->>Promo : GET /promotions/active/
@@ -91,23 +105,26 @@ HP->>RQ : useQuery(["catalogue-products","all"])
 RQ->>Cat : GET /catalogue/products/?page=...
 Cat-->>RQ : Paginated<CatalogueProduct>[]
 RQ-->>HP : catalogueProducts
-HP-->>User : Render banner, hero, steps, catalogue, map, CTA
+HP->>Brand : Apply brand gradients, gold accents
+Brand-->>HP : Consistent styling tokens
+HP-->>User : Render branded banner, hero, steps, catalogue, map, CTA
 ```
 
 **Diagram sources**
 - [HomePage.tsx:149-160](file://frontend/src/pages/HomePage.tsx#L149-L160)
 - [promotions.ts:45-48](file://frontend/src/lib/promotions.ts#L45-L48)
 - [catalogue.ts:79-89](file://frontend/src/lib/catalogue.ts#L79-L89)
+- [index.css:79-179](file://frontend/src/index.css#L79-L179)
 
 ## Detailed Component Analysis
 
 ### Hero Section
 - Purpose: Introduce the service, provide immediate actions, and establish trust with assurances and shop location context.
 - Key elements:
-  - Title and description
-  - Primary CTA: Start a print order
-  - Secondary CTA: Track an order
-  - Assurance list with check icons
+  - Title and description with gold accent text
+  - Primary CTA: Start a print order (gold variant)
+  - Secondary CTA: Track an order (transparent with ring)
+  - Assurance list with check icons in feature strips
   - Shop location text referencing the store name and town
   - Decorative sample order slip showing file, detail, and progress steps
 
@@ -119,14 +136,18 @@ Accessibility and semantics:
 Responsive behavior:
 - Stacks vertically on small screens and aligns horizontally on larger screens
 - Typography scales with sm:text-* utilities
+- Brand gradient background with white arc effect
+
+**Updated** The hero section now uses the brand gradient system with `brand-gradient` class and includes gold accent typography for key messaging.
 
 **Section sources**
-- [HomePage.tsx:181-257](file://frontend/src/pages/HomePage.tsx#L181-L257)
+- [HomePage.tsx:181-259](file://frontend/src/pages/HomePage.tsx#L181-L259)
 
 ### Sample Order Slip Visualization
 - Renders a stylized paper stack with a tear line and a checklist of progress milestones.
 - Uses aria-hidden for purely decorative layers.
 - Highlights the final step with a pulsing indicator.
+- Applies brand card styling with shadow effects.
 
 **Section sources**
 - [HomePage.tsx:92-147](file://frontend/src/pages/HomePage.tsx#L92-L147)
@@ -135,26 +156,33 @@ Responsive behavior:
 - Four steps: Upload files, Pay with QR Ph, Review by team, Printed and ready.
 - Each step has an icon, title, and description.
 - A vertical timeline connects steps visually.
+- Step indicators use brand gradient backgrounds.
 
 Walkthrough video:
 - Embedded via iframe with lazy loading and fullscreen support.
 - Positioned next to the steps and sticky on desktop.
+- Container uses brand border and shadow styling.
 
 Accessibility:
 - Ordered list provides semantic sequence
 - Video iframe has a descriptive title
 
+**Updated** Step indicators now use the brand gradient system for consistent visual hierarchy.
+
 **Section sources**
-- [HomePage.tsx:259-315](file://frontend/src/pages/HomePage.tsx#L259-L315)
+- [HomePage.tsx:259-317](file://frontend/src/pages/HomePage.tsx#L259-L317)
 
 ### Promotional Banner Integration
 - Fetches active promotions via React Query.
 - If at least one exists, shows a prominent banner linking to the offer page.
 - Displays banner text or fallback title and end date formatted for locale.
+- Uses brand gradient background with gold accent text.
 
 Data fetching pattern:
 - Single query key ["active-promotions"]
 - retry: false to avoid repeated failed attempts
+
+**Updated** The promotional banner now incorporates brand gradient styling and gold accent colors for enhanced visual appeal.
 
 **Section sources**
 - [HomePage.tsx:149-180](file://frontend/src/pages/HomePage.tsx#L149-L180)
@@ -164,6 +192,7 @@ Data fetching pattern:
 - Fetches all catalogue products using pagination helper.
 - Shows a grid of cards with cover images, category, featured badge, description, price, and actions.
 - Handles loading skeletons and hides the section on error.
+- Featured products have enhanced borders and rings using brand colors.
 
 Data fetching pattern:
 - Query key ["catalogue-products", "all"]
@@ -177,19 +206,21 @@ Accessibility:
 - Images have alt text
 - Featured badges and categories are labeled appropriately
 
+**Updated** Product cards now use brand shadows, borders, and hover effects for consistent visual treatment.
+
 **Section sources**
-- [HomePage.tsx:317-423](file://frontend/src/pages/HomePage.tsx#L317-L423)
+- [HomePage.tsx:317-427](file://frontend/src/pages/HomePage.tsx#L317-L427)
 - [catalogue.ts:79-89](file://frontend/src/lib/catalogue.ts#L79-L89)
 - [utils.ts:8-13](file://frontend/src/lib/utils.ts#L8-L13)
 
 ### Visit the Shop Section
 - Displays storefront image with caption guidance.
 - Lists shop name, owner, and address using definition lists.
-- Provides “Open in Maps” link to Google Maps.
+- Provides "Open in Maps" link to Google Maps.
 - Embeds a Google Maps iframe centered on shop coordinates.
 
 Map integration:
-- Coordinates and embed URL are constants derived from the shop’s location.
+- Coordinates and embed URL are constants derived from the shop's location.
 - The iframe includes a descriptive title and safe browsing attributes.
 
 Accessibility:
@@ -198,14 +229,63 @@ Accessibility:
 - External link includes sr-only text indicating new tab
 
 **Section sources**
-- [HomePage.tsx:425-527](file://frontend/src/pages/HomePage.tsx#L425-L527)
+- [HomePage.tsx:429-531](file://frontend/src/pages/HomePage.tsx#L429-L531)
 
 ### Closing Call-to-Action
 - Simple section encouraging users to start an order.
-- Uses a contrasting background and clear button.
+- Uses contrasting brand gradient background and clear button.
+- Features gold accent button variant.
+
+**Updated** The closing CTA now uses the brand gradient system with gold accent button styling.
 
 **Section sources**
-- [HomePage.tsx:529-554](file://frontend/src/pages/HomePage.tsx#L529-L554)
+- [HomePage.tsx:533-559](file://frontend/src/pages/HomePage.tsx#L533-L559)
+
+## Brand System Integration
+
+### Design Tokens and Colors
+The brand system is built around a comprehensive set of CSS custom properties that define the visual identity:
+
+- **Primary**: Royal blue (#2563EB equivalent) used for main actions and interactive elements
+- **Gold**: Warm gold (#F59E0B equivalent) used as highlight color for premium elements
+- **Brand Deep**: Darker blue (#1E40AF equivalent) for gradient starts
+- **Brand Bright**: Lighter blue (#3B82F6 equivalent) for gradient ends
+- **Background**: Pale blue (#F8FAFC equivalent) for page background
+- **Card**: White (#FFFFFF) for elevated surfaces
+
+### Brand CSS Classes
+The brand system provides reusable CSS classes for consistent styling:
+
+- `.brand-gradient`: Creates the signature blue gradient background
+- `.brand-wash`: Subtle blue wash for panels
+- `.brand-shadow`: Blue-tinted elevation shadows
+- `.pill-gold`: Gold highlight pills for premium elements
+- `.pill-brand`: Blue pills for standard badges
+- `.pill-soft`: Soft blue pills for subtle emphasis
+- `.brand-arc`: Decorative white arc for section transitions
+- `.brand-base-line`: Thin gold base line for solid blue sections
+
+### Button Variants
+The Button component integrates seamlessly with the brand system:
+
+- **default**: Uses brand gradient with brightness hover effect
+- **gold**: Premium gold variant for money-related actions
+- **outline**: Standard outline with brand hover states
+- **secondary**: Muted variant for less prominent actions
+- **ghost**: Transparent with hover background
+- **link**: Underlined text links
+
+### Visual Design Principles
+- **Royal Blue as Action Color**: All primary interactive elements use the royal blue brand color
+- **Gold as Highlight Only**: Gold is reserved for premium elements and never used for status indicators
+- **Consistent Shadows**: Blue-tinted shadows create depth while maintaining brand consistency
+- **Gradient Usage**: Gradients are applied strategically to create visual hierarchy and brand recognition
+
+**Section sources**
+- [index.css:6-54](file://frontend/src/index.css#L6-L54)
+- [index.css:79-179](file://frontend/src/index.css#L79-L179)
+- [button.tsx:16-22](file://frontend/src/components/ui/button.tsx#L16-L22)
+- [tailwind.config.js:59-68](file://frontend/tailwind.config.js#L59-L68)
 
 ## Dependency Analysis
 - React Query: Manages caching and lifecycle for promotions and catalogue queries.
@@ -217,17 +297,24 @@ Accessibility:
   - formatPeso formats currency for display
 - Theme:
   - Tailwind config maps semantic color tokens to CSS variables
-  - index.css defines base tokens and typography
+  - index.css defines base tokens and brand component classes
+- Brand System:
+  - CSS custom properties define color palette
+  - Reusable component classes ensure visual consistency
 
 ```mermaid
 graph LR
 HP["HomePage.tsx"] --> PQ["promotions.ts"]
 HP --> PC["catalogue.ts"]
 HP --> UT["utils.ts"]
+HP --> BTN["button.tsx"]
 HP --> TW["tailwind.config.js"]
 HP --> CSS["index.css"]
 PQ --> API["/promotions/active/"]
 PC --> API2["/catalogue/products/"]
+BTN --> BRAND["Brand System"]
+CSS --> BRAND
+TW --> BRAND
 ```
 
 **Diagram sources**
@@ -235,16 +322,18 @@ PC --> API2["/catalogue/products/"]
 - [promotions.ts:45-48](file://frontend/src/lib/promotions.ts#L45-L48)
 - [catalogue.ts:79-89](file://frontend/src/lib/catalogue.ts#L79-L89)
 - [utils.ts:1-13](file://frontend/src/lib/utils.ts#L1-L13)
-- [tailwind.config.js:1-69](file://frontend/tailwind.config.js#L1-L69)
-- [index.css:1-78](file://frontend/src/index.css#L1-L78)
+- [button.tsx:16-22](file://frontend/src/components/ui/button.tsx#L16-L22)
+- [tailwind.config.js:1-86](file://frontend/tailwind.config.js#L1-L86)
+- [index.css:1-207](file://frontend/src/index.css#L1-L207)
 
 **Section sources**
 - [HomePage.tsx:1-22](file://frontend/src/pages/HomePage.tsx#L1-L22)
 - [promotions.ts:1-124](file://frontend/src/lib/promotions.ts#L1-L124)
 - [catalogue.ts:1-162](file://frontend/src/lib/catalogue.ts#L1-L162)
 - [utils.ts:1-30](file://frontend/src/lib/utils.ts#L1-L30)
-- [tailwind.config.js:1-69](file://frontend/tailwind.config.js#L1-L69)
-- [index.css:1-78](file://frontend/src/index.css#L1-L78)
+- [button.tsx:1-55](file://frontend/src/components/ui/button.tsx#L1-L55)
+- [tailwind.config.js:1-86](file://frontend/tailwind.config.js#L1-L86)
+- [index.css:1-207](file://frontend/src/index.css#L1-L207)
 
 ## Performance Considerations
 - Lazy loading:
@@ -258,6 +347,10 @@ PC --> API2["/catalogue/products/"]
 - Rendering efficiency:
   - Skeleton loaders shown during catalogue loading
   - Conditional rendering avoids unnecessary DOM for empty promotions
+- Brand system optimization:
+  - CSS custom properties enable efficient theme switching
+  - Reusable brand classes reduce CSS bloat
+  - Gradient backgrounds use optimized CSS gradients
 
 [No sources needed since this section provides general guidance]
 
@@ -274,13 +367,18 @@ PC --> API2["/catalogue/products/"]
 - Walkthrough video not playing:
   - Ensure external embed URL is accessible
   - Verify allowfullscreen and picture-in-picture permissions
+- Brand styling issues:
+  - Verify CSS custom properties are properly loaded
+  - Check that brand gradient classes are compiled correctly
+  - Ensure gold accent colors are not being overridden by other styles
 
 **Section sources**
 - [HomePage.tsx:149-160](file://frontend/src/pages/HomePage.tsx#L149-L160)
 - [HomePage.tsx:301-313](file://frontend/src/pages/HomePage.tsx#L301-L313)
 - [HomePage.tsx:515-525](file://frontend/src/pages/HomePage.tsx#L515-L525)
+- [index.css:6-54](file://frontend/src/index.css#L6-L54)
 
 ## Conclusion
-The HomePage component delivers a cohesive, accessible, and responsive landing experience. It integrates live promotions and catalogue data through React Query, showcases the ordering process with clear steps and a walkthrough video, and provides practical shop location information with both an image and an embedded map. The codebase leverages Tailwind CSS and semantic tokens for consistent theming and maintains strong accessibility practices throughout.
+The HomePage component delivers a cohesive, accessible, and responsive landing experience with a comprehensive brand system integration. It integrates live promotions and catalogue data through React Query, showcases the ordering process with clear steps and a walkthrough video, and provides practical shop location information with both an image and an embedded map. The component now features a sophisticated brand system with royal blue gradients, gold accents, and consistent design tokens that create a professional and recognizable visual identity. The codebase leverages Tailwind CSS, CSS custom properties, and semantic tokens for consistent theming while maintaining strong accessibility practices throughout. The brand system ensures visual consistency across all components while providing flexibility for future design updates.
 
 [No sources needed since this section summarizes without analyzing specific files]

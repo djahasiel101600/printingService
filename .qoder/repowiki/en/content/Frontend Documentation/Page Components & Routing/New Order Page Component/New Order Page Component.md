@@ -11,14 +11,16 @@
 - [views.py](file://backend/apps/orders/views.py)
 - [repricing.py](file://backend/apps/orders/services/repricing.py)
 - [criteria.py](file://backend/apps/common/criteria.py)
+- [index.css](file://frontend/src/index.css)
+- [tailwind.config.js](file://frontend/tailwind.config.js)
 </cite>
 
 ## Update Summary
 **Changes Made**
-- Added comprehensive section on criteria validation integration with real-time feedback
-- Updated validation workflow to include client-side criteria checks before submission
-- Enhanced error handling to display specific validation hints from quotes and backend responses
-- Added detailed explanation of the criteria system architecture and its integration points
+- Updated styling section to document new brand color system and visual language
+- Added information about brand gradients, wash effects, and shadow systems
+- Enhanced component styling documentation to reflect new visual consistency
+- Maintained all existing functionality documentation for file upload, print specifications, pricing calculation, guest/customer management, and order submission workflows
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -27,10 +29,11 @@
 4. [Architecture Overview](#architecture-overview)
 5. [Detailed Component Analysis](#detailed-component-analysis)
 6. [Criteria Validation System](#criteria-validation-system)
-7. [Dependency Analysis](#dependency-analysis)
-8. [Performance Considerations](#performance-considerations)
-9. [Troubleshooting Guide](#troubleshooting-guide)
-10. [Conclusion](#conclusion)
+7. [Styling and Brand Integration](#styling-and-brand-integration)
+8. [Dependency Analysis](#dependency-analysis)
+9. [Performance Considerations](#performance-considerations)
+10. [Troubleshooting Guide](#troubleshooting-guide)
+11. [Conclusion](#conclusion)
 
 ## Introduction
 The NewOrderPage component implements the complete order creation workflow for a printing service. It supports two modes:
@@ -39,7 +42,7 @@ The NewOrderPage component implements the complete order creation workflow for a
 
 The page provides drag-and-drop file uploads, real-time pricing through backend estimate and quote endpoints, comprehensive validation including client-side criteria checks, guest or admin customer selection, progress tracking during submission, and navigation to the order confirmation flow after successful creation.
 
-**Updated** The component now integrates advanced criteria validation with real-time feedback, displaying validation hints from quotes and enforcing client-side criteria checks before submission.
+**Updated** The component now features an enhanced visual design with new brand colors, gradient effects, and consistent styling throughout the interface while maintaining all existing functionality.
 
 ## Project Structure
 The feature is implemented primarily in the frontend React application with supporting types and API utilities, and integrates with backend order, pricing, catalogue services, and the shared criteria validation engine.
@@ -53,6 +56,8 @@ COF["CatalogueOrderFields.tsx"]
 CRIT["criteria.ts"]
 TYPES["types.ts"]
 API["api.ts"]
+CSS["index.css"]
+TW["tailwind.config.js"]
 end
 subgraph "Backend"
 VIEWS["orders/views.py"]
@@ -64,29 +69,35 @@ NOP --> COF
 NOP --> CRIT
 NOP --> TYPES
 NOP --> API
+NOP --> CSS
+NOP --> TW
 API --> VIEWS
 VIEWS --> REPRICING
 CRITPY --> VIEWS
 ```
 
 **Diagram sources**
-- [NewOrderPage.tsx:1-1609](file://frontend/src/pages/NewOrderPage.tsx#L1-L1609)
+- [NewOrderPage.tsx:1-1619](file://frontend/src/pages/NewOrderPage.tsx#L1-L1619)
 - [SpecFields.tsx:1-422](file://frontend/src/components/SpecFields.tsx#L1-L422)
-- [CatalogueOrderFields.tsx:1-261](file://frontend/src/components/CatalogueOrderFields.tsx#L1-L261)
+- [CatalogueOrderFields.tsx:1-303](file://frontend/src/components/CatalogueOrderFields.tsx#L1-L303)
 - [criteria.ts:1-293](file://frontend/src/lib/criteria.ts#L1-L293)
 - [types.ts:1-757](file://frontend/src/lib/types.ts#L1-L757)
 - [api.ts:1-269](file://frontend/src/lib/api.ts#L1-L269)
+- [index.css:1-207](file://frontend/src/index.css#L1-L207)
+- [tailwind.config.js:1-86](file://frontend/tailwind.config.js#L1-L86)
 - [views.py:33-69](file://backend/apps/orders/views.py#L33-L69)
 - [repricing.py:1-33](file://backend/apps/orders/services/repricing.py#L1-L33)
 - [criteria.py:1-419](file://backend/apps/common/criteria.py#L1-L419)
 
 **Section sources**
-- [NewOrderPage.tsx:1-1609](file://frontend/src/pages/NewOrderPage.tsx#L1-L1609)
+- [NewOrderPage.tsx:1-1619](file://frontend/src/pages/NewOrderPage.tsx#L1-L1619)
 - [SpecFields.tsx:1-422](file://frontend/src/components/SpecFields.tsx#L1-L422)
-- [CatalogueOrderFields.tsx:1-261](file://frontend/src/components/CatalogueOrderFields.tsx#L1-L261)
+- [CatalogueOrderFields.tsx:1-303](file://frontend/src/components/CatalogueOrderFields.tsx#L1-L303)
 - [criteria.ts:1-293](file://frontend/src/lib/criteria.ts#L1-L293)
 - [types.ts:1-757](file://frontend/src/lib/types.ts#L1-L757)
 - [api.ts:1-269](file://frontend/src/lib/api.ts#L1-L269)
+- [index.css:1-207](file://frontend/src/index.css#L1-L207)
+- [tailwind.config.js:1-86](file://frontend/tailwind.config.js#L1-L86)
 - [views.py:33-69](file://backend/apps/orders/views.py#L33-L69)
 - [repricing.py:1-33](file://backend/apps/orders/services/repricing.py#L1-L33)
 - [criteria.py:1-419](file://backend/apps/common/criteria.py#L1-L419)
@@ -106,9 +117,9 @@ Key responsibilities:
 - Submission with FormData including files, spec, promotions, attribution, and guest/customer fields; upload progress tracking; success navigation to order detail.
 
 **Section sources**
-- [NewOrderPage.tsx:273-1609](file://frontend/src/pages/NewOrderPage.tsx#L273-L1609)
+- [NewOrderPage.tsx:273-1619](file://frontend/src/pages/NewOrderPage.tsx#L273-L1619)
 - [SpecFields.tsx:24-422](file://frontend/src/components/SpecFields.tsx#L24-L422)
-- [CatalogueOrderFields.tsx:29-261](file://frontend/src/components/CatalogueOrderFields.tsx#L29-L261)
+- [CatalogueOrderFields.tsx:29-303](file://frontend/src/components/CatalogueOrderFields.tsx#L29-L303)
 - [criteria.ts:1-293](file://frontend/src/lib/criteria.ts#L1-L293)
 - [types.ts:53-69](file://frontend/src/lib/types.ts#L53-L69)
 - [types.ts:348-358](file://frontend/src/lib/types.ts#L348-L358)
@@ -153,7 +164,7 @@ Page->>Nav : Navigate to order detail
 ### NewOrderPage: Multi-step Form and Workflow
 - Mode selection: toggles between custom and catalogue via URL search params; resets errors and enforces single-file rule for catalogue.
 - File upload:
-  - Drag-and-drop zone with visual feedback.
+  - Drag-and-drop zone with visual feedback using brand gradient styling.
   - Accepts PDF, JPG, PNG, WEBP, DOCX, XLSX, PPTX, TXT, MD, CSV.
   - Filters duplicates using name:size:lastModified key.
   - For catalogue, only one file is allowed; extra files are ignored with an info toast.
@@ -205,7 +216,7 @@ Success --> |No| ErrorToast["Show API error or criteria failures"]
 - [NewOrderPage.tsx:640-706](file://frontend/src/pages/NewOrderPage.tsx#L640-L706)
 
 **Section sources**
-- [NewOrderPage.tsx:273-1609](file://frontend/src/pages/NewOrderPage.tsx#L273-L1609)
+- [NewOrderPage.tsx:273-1619](file://frontend/src/pages/NewOrderPage.tsx#L273-L1619)
 
 ### SpecFields: Print Specification Controls
 - Provides basic controls that directly affect price: color mode, paper type, and special instructions.
@@ -258,7 +269,7 @@ SpecFields --> DEFAULT_SPEC : "uses defaults"
 - **Enhanced** with criteria validation error display and integration with the parent component's criteria checking.
 
 **Section sources**
-- [CatalogueOrderFields.tsx:1-261](file://frontend/src/components/CatalogueOrderFields.tsx#L1-L261)
+- [CatalogueOrderFields.tsx:1-303](file://frontend/src/components/CatalogueOrderFields.tsx#L1-L303)
 
 ### Data Models and Integration Points
 - PrintSpecification: captures all print-related choices sent to the backend.
@@ -331,6 +342,67 @@ The backend criteria engine provides server-side validation that mirrors the cli
 - [criteria.py:1-419](file://backend/apps/common/criteria.py#L1-L419)
 - [api.ts:258-268](file://frontend/src/lib/api.ts#L258-L268)
 
+## Styling and Brand Integration
+
+### Brand Color System
+The NewOrderPage component now utilizes a comprehensive brand color system that establishes visual consistency across the entire application. The color palette is centered around royal blue as the primary action color, gold as the highlight accent, and navy ink on a pale blue background.
+
+**Core Brand Colors:**
+- **Primary**: Royal blue (#2563EB equivalent) used for main actions and interactive elements
+- **Gold**: Highlight color (#F59E0B equivalent) for accents and premium features
+- **Background**: Pale blue (#F0F4F8 equivalent) providing subtle contrast
+- **Foreground**: Navy ink (#1E293B equivalent) for text and content
+
+### Visual Design Elements
+
+#### Brand Gradients
+The component uses brand gradients for headers, step indicators, and promotional sections:
+- **Gradient Bands**: Linear gradients transitioning from deep brand blue to bright brand blue
+- **Step Indicators**: Circular badges with brand gradient backgrounds for numbered steps
+- **Header Gradients**: Card headers use brand gradients for visual hierarchy
+
+#### Wash Effects
+Light brand washes create subtle depth and separation:
+- **Panel Washes**: Light blue-tinted backgrounds for informational panels
+- **Card Accents**: Subtle gradient overlays for emphasis areas
+- **Interactive States**: Hover and focus states use brand washes for consistency
+
+#### Shadow System
+Blue-tinted shadows replace neutral grays for brand consistency:
+- **Card Shadows**: Blue-tinted elevation shadows for card components
+- **Brand Shadows**: Deeper blue shadows for prominent elements
+- **Layered Depth**: Multiple shadow levels for complex layouts
+
+### Component Styling Updates
+
+#### Upload Zone Styling
+The file upload area now features:
+- **Brand Border**: Primary color borders with dashed patterns
+- **Hover States**: Brand wash backgrounds on hover
+- **Drag States**: Enhanced visual feedback with brand gradient highlights
+- **Error States**: Destructive color borders with appropriate spacing
+
+#### Card and Section Styling
+All cards and sections follow consistent branding:
+- **Consistent Spacing**: Uniform padding and margins across components
+- **Border Radius**: Consistent rounded corners using brand radius tokens
+- **Typography**: Unified font weights and sizes following brand guidelines
+- **Color Usage**: Semantic color usage for status and feedback
+
+#### Interactive Element Styling
+Buttons and interactive elements maintain brand consistency:
+- **Primary Buttons**: Gold variant for main actions
+- **Secondary Buttons**: Outline variants with brand colors
+- **Focus States**: Ring styles using brand ring colors
+- **Disabled States**: Appropriate opacity and cursor styling
+
+**Section sources**
+- [index.css:1-207](file://frontend/src/index.css#L1-L207)
+- [tailwind.config.js:1-86](file://frontend/tailwind.config.js#L1-L86)
+- [NewOrderPage.tsx:130-144](file://frontend/src/pages/NewOrderPage.tsx#L130-L144)
+- [NewOrderPage.tsx:928-935](file://frontend/src/pages/NewOrderPage.tsx#L928-L935)
+- [NewOrderPage.tsx:1394-1397](file://frontend/src/pages/NewOrderPage.tsx#L1394-L1397)
+
 ## Dependency Analysis
 - NewOrderPage depends on:
   - SpecFields for print specification UI.
@@ -338,6 +410,8 @@ The backend criteria engine provides server-side validation that mirrors the cli
   - Criteria engine for client-side validation.
   - types.ts for shared interfaces.
   - api.ts for authenticated HTTP requests, error handling, and criteria failure extraction.
+  - index.css for brand styling and visual language.
+  - tailwind.config.js for brand color tokens and component styling.
 - Backend integration points:
   - /printing/capabilities/ to populate available print options.
   - /orders/estimate/ to compute page counts and analysis for quotes.
@@ -353,27 +427,33 @@ A --> C["CatalogueOrderFields.tsx"]
 A --> D["criteria.ts"]
 A --> E["types.ts"]
 A --> F["api.ts"]
-F --> G["backend/orders/views.py"]
-G --> H["backend/orders/services/repricing.py"]
-G --> I["backend/common/criteria.py"]
-D --> J["Client-side criteria validation"]
-I --> K["Server-side criteria validation"]
+A --> G["index.css"]
+A --> H["tailwind.config.js"]
+F --> I["backend/orders/views.py"]
+I --> J["backend/orders/services/repricing.py"]
+I --> K["backend/common/criteria.py"]
+D --> L["Client-side criteria validation"]
+K --> M["Server-side criteria validation"]
 ```
 
 **Diagram sources**
-- [NewOrderPage.tsx:1-1609](file://frontend/src/pages/NewOrderPage.tsx#L1-L1609)
+- [NewOrderPage.tsx:1-1619](file://frontend/src/pages/NewOrderPage.tsx#L1-L1619)
 - [SpecFields.tsx:1-422](file://frontend/src/components/SpecFields.tsx#L1-L422)
-- [CatalogueOrderFields.tsx:1-261](file://frontend/src/components/CatalogueOrderFields.tsx#L1-L261)
+- [CatalogueOrderFields.tsx:1-303](file://frontend/src/components/CatalogueOrderFields.tsx#L1-L303)
 - [criteria.ts:1-293](file://frontend/src/lib/criteria.ts#L1-L293)
 - [types.ts:1-757](file://frontend/src/lib/types.ts#L1-L757)
 - [api.ts:1-269](file://frontend/src/lib/api.ts#L1-L269)
+- [index.css:1-207](file://frontend/src/index.css#L1-L207)
+- [tailwind.config.js:1-86](file://frontend/tailwind.config.js#L1-L86)
 - [views.py:33-69](file://backend/apps/orders/views.py#L33-L69)
 - [repricing.py:1-33](file://backend/apps/orders/services/repricing.py#L1-L33)
 - [criteria.py:1-419](file://backend/apps/common/criteria.py#L1-L419)
 
 **Section sources**
-- [NewOrderPage.tsx:1-1609](file://frontend/src/pages/NewOrderPage.tsx#L1-L1609)
+- [NewOrderPage.tsx:1-1619](file://frontend/src/pages/NewOrderPage.tsx#L1-L1619)
 - [api.ts:1-269](file://frontend/src/lib/api.ts#L1-L269)
+- [index.css:1-207](file://frontend/src/index.css#L1-L207)
+- [tailwind.config.js:1-86](file://frontend/tailwind.config.js#L1-L86)
 - [views.py:33-69](file://backend/apps/orders/views.py#L33-L69)
 - [repricing.py:1-33](file://backend/apps/orders/services/repricing.py#L1-L33)
 - [criteria.py:1-419](file://backend/apps/common/criteria.py#L1-L419)
@@ -395,6 +475,10 @@ I --> K["Server-side criteria validation"]
   - Client-side validation runs asynchronously to avoid blocking UI.
   - Pending dimension measurements don't block submission but provide early warnings.
   - Rule merging is cached to avoid recomputation on every change.
+- **Styling performance**:
+  - CSS custom properties enable efficient theme switching.
+  - Tailwind classes minimize runtime style computation.
+  - Brand gradients use optimized CSS transforms.
 
 ## Troubleshooting Guide
 - Upload issues:
@@ -417,6 +501,10 @@ I --> K["Server-side criteria validation"]
   - Normalized API error messages are shown via apiErrorMessage.
   - **Structured criteria failures** are extracted and displayed with individual hints.
   - Upload progress bar indicates ongoing transfer; ensure network connectivity.
+- **Styling issues**:
+  - Brand colors should remain consistent across all components.
+  - Gradient effects may vary slightly between browsers but maintain visual intent.
+  - Responsive breakpoints ensure proper layout on all screen sizes.
 
 **Section sources**
 - [NewOrderPage.tsx:559-601](file://frontend/src/pages/NewOrderPage.tsx#L559-L601)
@@ -429,4 +517,4 @@ I --> K["Server-side criteria validation"]
 ## Conclusion
 The NewOrderPage component delivers a robust, user-friendly order creation experience with clear steps, real-time pricing, comprehensive validation including criteria checks, and strong error handling. It integrates seamlessly with backend estimate, quote, and order endpoints while managing complex form state, file uploads, progress tracking, and real-time criteria validation. The design separates concerns across components, making it maintainable and extensible for future enhancements such as additional print options or expanded catalogue features.
 
-**Updated** The enhanced criteria validation system provides immediate feedback to users, reducing frustration and improving the overall ordering experience by catching validation issues early in the process.
+**Updated** The enhanced visual design with new brand colors, gradient effects, and consistent styling creates a cohesive user experience while maintaining all existing functionality. The brand integration ensures visual consistency across the application and provides a professional, modern interface that aligns with the printing service's identity.

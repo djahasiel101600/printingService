@@ -1,0 +1,1 @@
+Django + DRF backend for an on-demand print shop, exposing catalogue products and promotions with a shared JSON-schema validation-criteria engine enforced at order creation and file re-upload.

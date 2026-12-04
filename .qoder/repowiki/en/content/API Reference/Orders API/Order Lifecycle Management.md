@@ -8,8 +8,18 @@
 - [views.py](file://backend/apps/orders/views.py)
 - [urls.py](file://backend/apps/orders/urls.py)
 - [constants.ts](file://frontend/src/lib/constants.ts)
+- [OrderDetailPage.tsx](file://frontend/src/pages/OrderDetailPage.tsx)
 - [AdminOrderDetailPage.tsx](file://frontend/src/pages/AdminOrderDetailPage.tsx)
+- [index.css](file://frontend/src/index.css)
+- [tailwind.config.js](file://frontend/tailwind.config.js)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Updated Frontend Status Mapping and Phases section to document new brand color system and component styling
+- Added documentation for brand-specific visual components used in order detail pages
+- Enhanced UI presentation details for both customer and admin order interfaces
+- Updated references to reflect new CSS classes and Tailwind configuration for brand consistency
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -23,7 +33,7 @@
 9. [Conclusion](#conclusion)
 
 ## Introduction
-This document explains the order lifecycle state management for the printing service. It covers all supported order states, valid transitions, validation rules, business logic that governs changes, example progressions from creation to completion, error scenarios when invalid transitions are attempted, and webhook/email notifications triggered by state changes. The backend enforces a locked state machine; the frontend exposes human-friendly labels and phases for both customers and staff.
+This document explains the order lifecycle state management for the printing service. It covers all supported order states, valid transitions, validation rules, business logic that governs changes, example progressions from creation to completion, error scenarios when invalid transitions are attempted, and webhook/email notifications triggered by state changes. The backend enforces a locked state machine; the frontend exposes human-friendly labels and phases for both customers and staff with updated brand styling and consistent visual components.
 
 ## Project Structure
 The order lifecycle spans several layers:
@@ -32,12 +42,15 @@ The order lifecycle spans several layers:
 - Views expose endpoints that call into the lifecycle service.
 - Notifications enqueue customer emails on relevant transitions.
 - Frontend constants map backend statuses to readable labels and phases.
+- Brand-specific CSS components provide consistent visual styling across order detail pages.
 
 ```mermaid
 graph TB
 subgraph "Frontend"
 FE_CONST["Frontend Status Constants"]
 FE_ADMIN["Admin Order Detail Page"]
+FE_CUSTOMER["Customer Order Detail Page"]
+BRAND_STYLES["Brand CSS Components"]
 end
 subgraph "Backend Orders App"
 URLS["URL Router"]
@@ -48,6 +61,9 @@ NOTIFICATIONS["Notification Service"]
 end
 FE_CONST --> VIEWS
 FE_ADMIN --> URLS
+FE_CUSTOMER --> URLS
+BRAND_STYLES --> FE_ADMIN
+BRAND_STYLES --> FE_CUSTOMER
 URLS --> VIEWS
 VIEWS --> MODELS
 VIEWS --> LIFECYCLE
@@ -62,7 +78,10 @@ LIFECYCLE --> NOTIFICATIONS
 - [lifecycle.py:14-78](file://backend/apps/orders/services/lifecycle.py#L14-L78)
 - [notifications.py:41-57](file://backend/apps/orders/services/notifications.py#L41-L57)
 - [constants.ts:39-167](file://frontend/src/lib/constants.ts#L39-L167)
+- [OrderDetailPage.tsx:43-83](file://frontend/src/pages/OrderDetailPage.tsx#L43-L83)
 - [AdminOrderDetailPage.tsx:43-83](file://frontend/src/pages/AdminOrderDetailPage.tsx#L43-L83)
+- [index.css:74-179](file://frontend/src/index.css#L74-L179)
+- [tailwind.config.js:7-85](file://frontend/tailwind.config.js#L7-L85)
 
 **Section sources**
 - [urls.py:30-60](file://backend/apps/orders/urls.py#L30-L60)
@@ -70,7 +89,10 @@ LIFECYCLE --> NOTIFICATIONS
 - [lifecycle.py:14-78](file://backend/apps/orders/services/lifecycle.py#L14-L78)
 - [notifications.py:41-57](file://backend/apps/orders/services/notifications.py#L41-L57)
 - [constants.ts:39-167](file://frontend/src/lib/constants.ts#L39-L167)
+- [OrderDetailPage.tsx:43-83](file://frontend/src/pages/OrderDetailPage.tsx#L43-L83)
 - [AdminOrderDetailPage.tsx:43-83](file://frontend/src/pages/AdminOrderDetailPage.tsx#L43-L83)
+- [index.css:74-179](file://frontend/src/index.css#L74-L179)
+- [tailwind.config.js:7-85](file://frontend/tailwind.config.js#L7-L85)
 
 ## Core Components
 - Order model defines all status choices and timestamps used by the lifecycle (for example, approved_at and completed_at).
@@ -78,13 +100,15 @@ LIFECYCLE --> NOTIFICATIONS
 - Notification service sends customer-facing emails for placement and status updates, while remaining best-effort so failures never block transitions.
 - API views orchestrate order creation, resubmission, admin actions, and delegate status changes to the lifecycle service.
 - Frontend constants provide display labels, phases, and terminal-state detection for UI rendering.
+- Brand-specific CSS components provide consistent visual styling including gradients, shadows, and semantic color tokens.
 
 Key responsibilities:
 - State definition and persistence: models.py
 - Transition validation and enforcement: lifecycle.py
 - Customer communication: notifications.py
 - Endpoint entry points: views.py and urls.py
-- User-facing labels and phases: constants.ts and AdminOrderDetailPage.tsx
+- User-facing labels and phases: constants.ts, OrderDetailPage.tsx, and AdminOrderDetailPage.tsx
+- Visual branding and styling: index.css and tailwind.config.js
 
 **Section sources**
 - [models.py:27-147](file://backend/apps/orders/models.py#L27-L147)
@@ -93,7 +117,10 @@ Key responsibilities:
 - [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
 - [urls.py:30-60](file://backend/apps/orders/urls.py#L30-L60)
 - [constants.ts:39-167](file://frontend/src/lib/constants.ts#L39-L167)
+- [OrderDetailPage.tsx:43-83](file://frontend/src/pages/OrderDetailPage.tsx#L43-L83)
 - [AdminOrderDetailPage.tsx:43-83](file://frontend/src/pages/AdminOrderDetailPage.tsx#L43-L83)
+- [index.css:74-179](file://frontend/src/index.css#L74-L179)
+- [tailwind.config.js:7-85](file://frontend/tailwind.config.js#L7-L85)
 
 ## Architecture Overview
 The lifecycle is enforced centrally. Any status change goes through a single transition function that:
@@ -341,9 +368,40 @@ Frontend constants define:
 
 This ensures consistent messaging across UI components such as badges, banners, and steppers.
 
+**Updated** The order detail pages now use brand-specific styling components that provide consistent visual presentation across both customer and admin interfaces.
+
 **Section sources**
 - [constants.ts:39-167](file://frontend/src/lib/constants.ts#L39-L167)
+- [OrderDetailPage.tsx:43-83](file://frontend/src/pages/OrderDetailPage.tsx#L43-L83)
 - [AdminOrderDetailPage.tsx:43-83](file://frontend/src/pages/AdminOrderDetailPage.tsx#L43-L83)
+
+### Brand Styling and Visual Components
+The order detail pages utilize a comprehensive brand styling system that provides consistent visual presentation:
+
+**Color System:**
+- Royal blue primary color (#2B6CB0) for brand actions
+- Gold accent color (#F6AD55) for highlights and decorative elements  
+- Semantic status colors (info, progress, attention, success, danger) for order states
+- Pale blue background (#E2E8F0) for page ground
+- Navy ink text (#1A202C) for readability
+
+**Visual Components:**
+- `.brand-gradient`: Blue gradient backgrounds using brand-deep to brand-bright
+- `.brand-wash`: Subtle blue wash effects for panels
+- `.brand-shadow`: Blue-tinted elevation shadows
+- `.pill-gold` and `.pill-brand`: Consistent pill-shaped badges
+- `.card-shadow`: Standard card elevation with blue tint
+
+**CSS Architecture:**
+- All colors defined as CSS custom properties for easy theming
+- Semantic tokens separate status colors from brand colors
+- Component classes encapsulate complex styling patterns
+- Print-scoped styles ensure proper output formatting
+
+**Section sources**
+- [index.css:6-54](file://frontend/src/index.css#L6-L54)
+- [index.css:74-179](file://frontend/src/index.css#L74-L179)
+- [tailwind.config.js:7-85](file://frontend/tailwind.config.js#L7-L85)
 
 ## Dependency Analysis
 The lifecycle depends on:
@@ -378,8 +436,7 @@ VIEWS["API Views"] --> LIFECYCLE
 - Notifications are asynchronous and best-effort to avoid blocking critical operations.
 - Audit logging and event emission add minimal overhead but improve traceability.
 - Frontend label resolution is centralized to reduce duplication and ensure consistency.
-
-[No sources needed since this section provides general guidance]
+- Brand styling components are optimized for performance with CSS custom properties and efficient class composition.
 
 ## Troubleshooting Guide
 When encountering lifecycle issues:
@@ -387,7 +444,8 @@ When encountering lifecycle issues:
 - Verify the current order status and allowed transitions.
 - Ensure required prerequisites are met (for example, completed print jobs before marked ready).
 - Confirm email settings if notifications were expected but not received.
-- Review audit history and activity logs for the order’s transition trail.
+- Review audit history and activity logs for the order's transition trail.
+- Verify brand styling is properly loaded if visual components appear incorrectly.
 
 **Section sources**
 - [lifecycle.py:81-106](file://backend/apps/orders/services/lifecycle.py#L81-L106)
@@ -395,4 +453,4 @@ When encountering lifecycle issues:
 - [notifications.py:60-95](file://backend/apps/orders/services/notifications.py#L60-L95)
 
 ## Conclusion
-The order lifecycle is strictly enforced through a central transition service that validates allowed moves, applies business rules, persists audit history, emits events, and triggers customer notifications. Endpoints route user actions into this service, ensuring consistency across creation, review, approval, printing, readiness, completion, cancellation, and rejection. Frontend constants provide clear, audience-appropriate labels and phases, improving usability while preserving backend integrity.
+The order lifecycle is strictly enforced through a central transition service that validates allowed moves, applies business rules, persists audit history, emits events, and triggers customer notifications. Endpoints route user actions into this service, ensuring consistency across creation, review, approval, printing, readiness, completion, cancellation, and rejection. Frontend constants provide clear, audience-appropriate labels and phases, improving usability while preserving backend integrity. The updated brand styling system ensures consistent visual presentation across both customer and admin order interfaces, with semantic color separation between brand actions and order status indicators.

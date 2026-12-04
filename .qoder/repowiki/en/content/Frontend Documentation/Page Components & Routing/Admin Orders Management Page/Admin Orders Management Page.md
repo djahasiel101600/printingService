@@ -2,6 +2,12 @@
 
 <cite>
 **Referenced Files in This Document**
+- [AdminOrdersPage.tsx](file://frontend/src/pages/AdminOrdersPage.tsx)
+- [AdminCustomersPage.tsx](file://frontend/src/pages/AdminCustomersPage.tsx)
+- [AdminPricingPage.tsx](file://frontend/src/pages/AdminPricingPage.tsx)
+- [AdminSettingsPage.tsx](file://frontend/src/pages/AdminSettingsPage.tsx)
+- [AdminUsersPage.tsx](file://frontend/src/pages/AdminUsersPage.tsx)
+- [index.css](file://frontend/src/index.css)
 - [views.py](file://backend/apps/orders/views.py)
 - [models.py](file://backend/apps/orders/models.py)
 - [serializers.py](file://backend/apps/orders/serializers.py)
@@ -10,19 +16,30 @@
 - [test_staff_management.py](file://backend/apps/accounts/test_staff_management.py)
 </cite>
 
+## Update Summary
+**Changes Made**
+- Updated visual design section to document the new brand system implementation
+- Enhanced UI component descriptions with brand-specific styling details
+- Added information about consistent styling across all admin pages
+- Updated accessibility improvements and visual hierarchy enhancements
+- Maintained all existing functional documentation while adding styling context
+
 ## Table of Contents
 1. [Introduction](#introduction)
 2. [Project Structure](#project-structure)
 3. [Core Components](#core-components)
 4. [Architecture Overview](#architecture-overview)
 5. [Detailed Component Analysis](#detailed-component-analysis)
-6. [Dependency Analysis](#dependency-analysis)
-7. [Performance Considerations](#performance-considerations)
-8. [Troubleshooting Guide](#troubleshooting-guide)
-9. [Conclusion](#conclusion)
+6. [Visual Design and Brand System](#visual-design-and-brand-system)
+7. [Dependency Analysis](#dependency-analysis)
+8. [Performance Considerations](#performance-considerations)
+9. [Troubleshooting Guide](#troubleshooting-guide)
+10. [Conclusion](#conclusion)
 
 ## Introduction
 The Admin Orders Management Page is the shop-facing interface for reviewing, approving, rejecting, and operating on print orders. It exposes a review queue with filtering, search, and pagination; detailed order inspection including uploaded files, print specifications, color analysis, page selection, and financial adjustments; and operational actions such as approval, rejection, revision requests, holds, ready-for-pickup, completion, cancellation, reprinting, and resubmission. The backend enforces role-based access control between approvers and admins, integrates with the printing queue through Epson Connect, and maintains an audit trail for every administrative action.
+
+The interface has been updated with a comprehensive brand system that provides consistent visual styling across all administrative pages while preserving full administrative functionality.
 
 ## Project Structure
 The admin order feature is implemented primarily in the orders application:
@@ -35,8 +52,10 @@ The admin order feature is implemented primarily in the orders application:
 
 ```mermaid
 graph TB
-subgraph "Frontend"
+subgraph "Frontend - Brand System"
 FE["Admin Orders UI"]
+BRAND["Brand System<br/>CSS Custom Properties"]
+COMPONENTS["UI Components<br/>Cards, Badges, Tables"]
 end
 subgraph "Backend - Orders API"
 URLS["URL Router"]
@@ -58,9 +77,13 @@ VIEWS --> SERVICES
 SERVICES --> PRINTER
 SERVICES --> STORAGE
 VIEWS --> AUDIT
+BRAND --> FE
+COMPONENTS --> FE
 ```
 
 **Diagram sources**
+- [AdminOrdersPage.tsx:1-795](file://frontend/src/pages/AdminOrdersPage.tsx#L1-L795)
+- [index.css:5-54](file://frontend/src/index.css#L5-L54)
 - [urls.py:30-60](file://backend/apps/orders/urls.py#L30-L60)
 - [views.py:833-860](file://backend/apps/orders/views.py#L833-L860)
 - [serializers.py:347-383](file://backend/apps/orders/serializers.py#L347-L383)
@@ -411,6 +434,74 @@ Approver <|-- Admin : "extends privileges"
 - [views.py:978-1060](file://backend/apps/orders/views.py#L978-L1060)
 - [test_staff_management.py:182-247](file://backend/apps/accounts/test_staff_management.py#L182-L247)
 
+## Visual Design and Brand System
+
+**Updated** The admin interface now uses a comprehensive brand system that provides consistent visual styling across all administrative pages while maintaining full administrative functionality.
+
+### Brand Palette and Colors
+The brand system is built on CSS custom properties that define a cohesive color scheme:
+
+- **Primary Color**: Royal blue (`hsl(221 78% 45%)`) used for primary actions and interactive elements
+- **Gold Accent**: Highlight color (`hsl(48 95% 52%)`) for emphasis and special indicators
+- **Background**: Pale blue ground (`hsl(206 62% 97%)`) providing subtle contrast
+- **Foreground**: Navy ink (`hsl(218 62% 14%)`) for text and critical information
+- **Status Colors**: Semantic colors for success, attention, info, and destructive states
+
+### Consistent UI Components
+All admin pages now share consistent visual patterns:
+
+- **Card-based Layout**: Orders, settings, and management interfaces use uniform card components with consistent padding, borders, and shadows
+- **Status Indicators**: Badge components with brand-consistent colors for order status, user roles, and system states
+- **Typography**: Unified font weights and letter-spacing for headings, with improved readability
+- **Spacing System**: Consistent margin and padding values throughout all administrative interfaces
+
+### Enhanced Visual Hierarchy
+The brand system improves information architecture:
+
+- **Header Treatment**: Consistent heading styles with tight letter-spacing for a poster-like appearance
+- **Card Elevation**: Subtle shadows and borders create depth without overwhelming the interface
+- **Interactive States**: Hover effects, focus rings, and active states follow brand guidelines
+- **Responsive Design**: Mobile-first approach with adaptive layouts for different screen sizes
+
+### Accessibility Improvements
+The styling updates enhance accessibility:
+
+- **Contrast Ratios**: Improved color contrast for better readability
+- **Semantic HTML**: Proper use of ARIA labels and semantic elements
+- **Keyboard Navigation**: Enhanced focus management and keyboard shortcuts
+- **Screen Reader Support**: Better labeling and descriptive text for assistive technologies
+
+### Component Styling Examples
+
+#### Order Cards
+The order cards now feature:
+- Group hover effects with subtle translation and border highlights
+- Attention flags with urgent vs. informational tone differentiation
+- Consistent spacing and typography for tracking IDs, client names, and status badges
+- Responsive layout that adapts to different screen sizes
+
+#### Filter and Search Interface
+The sticky filter bar includes:
+- Backdrop blur effect for scroll-through visibility
+- Pill-shaped status filters with brand-consistent active states
+- Debounced search input with keyboard shortcut support (/)
+- Active filter chips with individual removal capabilities
+
+#### Data Tables
+Customer and staff management tables use:
+- Consistent table headers with proper alignment
+- Status badges with brand colors for active/disabled states
+- Action buttons with appropriate variants (outline, ghost, default)
+- Responsive scrolling for mobile devices
+
+**Section sources**
+- [index.css:5-54](file://frontend/src/index.css#L5-L54)
+- [index.css:74-179](file://frontend/src/index.css#L74-L179)
+- [AdminOrdersPage.tsx:156-276](file://frontend/src/pages/AdminOrdersPage.tsx#L156-L276)
+- [AdminOrdersPage.tsx:484-618](file://frontend/src/pages/AdminOrdersPage.tsx#L484-L618)
+- [AdminCustomersPage.tsx:50-176](file://frontend/src/pages/AdminCustomersPage.tsx#L50-L176)
+- [AdminUsersPage.tsx:93-236](file://frontend/src/pages/AdminUsersPage.tsx#L93-L236)
+
 ## Dependency Analysis
 Key dependencies and relationships:
 - Views depend on serializers for response shaping and models for persistence.
@@ -448,8 +539,7 @@ MODELS --> PRINT_SPEC["PrintSpecification"]
 - Async file processing offloads heavy work and keeps the UI responsive.
 - Throttling protects estimate, preview, and tracking endpoints from abuse.
 - Compact serializers minimize network transfer for review queues.
-
-[No sources needed since this section provides general guidance]
+- Brand system CSS custom properties enable efficient theme switching without performance impact.
 
 ## Troubleshooting Guide
 Common issues and resolutions:
@@ -459,6 +549,7 @@ Common issues and resolutions:
 - Files not printable: convert Office/text uploads to PDF or replace them.
 - Pricing locked: use financial adjustments instead of silent repricing for paid orders.
 - Deletion reason required: provide a reason when soft-deleting orders.
+- Brand styling issues: check CSS custom properties and ensure brand tokens are properly defined.
 
 **Section sources**
 - [views.py:1054-1095](file://backend/apps/orders/views.py#L1054-L1095)
@@ -469,4 +560,6 @@ Common issues and resolutions:
 - [views.py:862-922](file://backend/apps/orders/views.py#L862-L922)
 
 ## Conclusion
-The Admin Orders Management Page provides a robust, auditable, and role-aware system for managing print orders end-to-end. It supports filtering, searching, and pagination for efficient review; detailed inspection of files, specifications, and print jobs; and comprehensive operational controls for approval, rejection, revision, holds, readiness, completion, cancellation, reprinting, and resubmission. Integration with the printing queue ensures real-time job synchronization, while pricing locks and financial adjustments protect monetary integrity. The design balances performance, security, and clarity, making it suitable for high-volume shop operations.
+The Admin Orders Management Page provides a robust, auditable, and role-aware system for managing print orders end-to-end. It supports filtering, searching, and pagination for efficient review; detailed inspection of files, specifications, and print jobs; and comprehensive operational controls for approval, rejection, revision, holds, readiness, completion, cancellation, reprinting, and resubmission. Integration with the printing queue ensures real-time job synchronization, while pricing locks and financial adjustments protect monetary integrity. 
+
+The recent styling updates have enhanced the user experience with a comprehensive brand system that provides consistent visual design across all administrative pages while preserving full administrative functionality. The brand system includes a cohesive color palette, consistent UI components, improved visual hierarchy, and enhanced accessibility features. The design balances performance, security, clarity, and visual appeal, making it suitable for high-volume shop operations.

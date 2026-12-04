@@ -10,7 +10,15 @@
 - [api.ts](file://frontend/src/lib/api.ts)
 - [auth.tsx](file://frontend/src/components/auth.tsx)
 - [LoginPage.tsx](file://frontend/src/pages/LoginPage.tsx)
+- [RegisterPage.tsx](file://frontend/src/pages/RegisterPage.tsx)
+- [button.tsx](file://frontend/src/components/ui/button.tsx)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Updated the Frontend Integration Patterns section to reflect new button variants and brand-consistent visual elements in LoginPage and RegisterPage.
+- Added a new UI Styling and Brand Consistency subsection under Frontend Integration Patterns to document the updated form styling, card headers with brand gradients, and pill-shaped buttons.
+- Refreshed diagram sources to include the updated LoginPage.tsx and RegisterPage.tsx files.
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -35,6 +43,7 @@ subgraph "Frontend"
 FE_API["axios client<br/>api.ts"]
 FE_AUTH["Auth provider<br/>auth.tsx"]
 FE_LOGIN["Login page<br/>LoginPage.tsx"]
+FE_REGISTER["Register page<br/>RegisterPage.tsx"]
 end
 subgraph "Backend"
 CFG["Django settings<br/>SIMPLE_JWT + cookies"]
@@ -44,6 +53,7 @@ SER["Serializers<br/>serializers.py"]
 URLS["URL routes<br/>urls.py"]
 end
 FE_LOGIN --> FE_AUTH
+FE_REGISTER --> FE_AUTH
 FE_AUTH --> FE_API
 FE_API --> URLS
 URLS --> TOKEN_VIEWS
@@ -63,6 +73,7 @@ CFG --> AUTH_VIEWS
 - [api.ts:1-252](file://frontend/src/lib/api.ts#L1-L252)
 - [auth.tsx:1-97](file://frontend/src/components/auth.tsx#L1-L97)
 - [LoginPage.tsx:33-74](file://frontend/src/pages/LoginPage.tsx#L33-L74)
+- [RegisterPage.tsx:24-48](file://frontend/src/pages/RegisterPage.tsx#L24-L48)
 
 **Section sources**
 - [settings.py:125-159](file://backend/print_service/settings.py#L125-L159)
@@ -277,13 +288,21 @@ FetchMe --> Ready(["User session active"])
 
 **Diagram sources**
 - [auth.tsx:49-97](file://frontend/src/components/auth.tsx#L49-L97)
-- [api.ts:62-79](file://frontend/src/lib/api.ts#L62-L79)
+- [api.ts:62-79](file://frontend/src/lib/api.ts#L62-79)
 - [api.ts:156-179](file://frontend/src/lib/api.ts#L156-L179)
 
+**Updated** LoginPage and RegisterPage now use brand-consistent visual elements including pill-shaped buttons, gradient card headers, and consistent spacing while preserving the same authentication flow and JWT token handling.
+
+**UI Styling and Brand Consistency**
+- Buttons use the shared Button component with default variant, which applies a brand gradient, rounded-pill shape, and hover brightness effect.
+- Card headers use a brand-gradient class with primary-foreground text for consistent branding across login and registration forms.
+- Form inputs and labels follow the shared UI components for accessibility and consistency.
+- The login and registration flows remain unchanged in terms of JWT token handling and API interactions.
+
 **Section sources**
-- [auth.tsx:49-97](file://frontend/src/components/auth.tsx#L49-L97)
-- [api.ts:62-79](file://frontend/src/lib/api.ts#L62-L79)
-- [api.ts:156-179](file://frontend/src/lib/api.ts#L156-L179)
+- [LoginPage.tsx:44-99](file://frontend/src/pages/LoginPage.tsx#L44-L99)
+- [RegisterPage.tsx:50-119](file://frontend/src/pages/RegisterPage.tsx#L50-L119)
+- [button.tsx:7-38](file://frontend/src/components/ui/button.tsx#L7-L38)
 
 ## Dependency Analysis
 - Settings define JWT lifetimes, rotation, and blacklist behavior, plus cookie attributes and CORS/CSRF options.

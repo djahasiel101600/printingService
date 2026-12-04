@@ -1,0 +1,1 @@
+Django 5.2 + DRF 3.16 with SimpleJWT authentication; Pillow, pypdf/pypdfium2 for image/PDF handling; Celery + Redis for async task queues; psycopg[binary] for Postgres; cryptography for field encryption; filetype for MIME detection; Prometheus client for metrics.
