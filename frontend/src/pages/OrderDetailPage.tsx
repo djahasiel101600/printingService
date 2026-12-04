@@ -71,7 +71,7 @@ const dateTime = (iso: string) =>
 function paymentChipClass(status: string) {
   const s = status.toLowerCase();
   if (s.includes("paid") || s.includes("success")) {
-    return "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300";
+    return "bg-success/15 text-success";
   }
   if (s.includes("fail") || s.includes("expire") || s.includes("cancel")) {
     return "bg-destructive/10 text-destructive";
@@ -344,26 +344,26 @@ export default function OrderDetailPage() {
    * copy; the button is driven by needsRevision alone.
    */
   const revisionCard = needsRevision || order.revision_note ? (
-    <Card className="border-orange-200 bg-orange-50 dark:border-orange-900 dark:bg-orange-950/30">
+    <Card className="border-attention/30 bg-attention/5">
       <CardHeader className="pb-2">
-        <CardTitle className="flex items-center gap-2 text-base text-orange-800 dark:text-orange-300">
+        <CardTitle className="flex items-center gap-2 text-base text-attention">
           <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
           {needsRevision ? "Revision requested" : "Earlier revision request"}
         </CardTitle>
         {needsRevision && (
-          <CardDescription className="text-orange-700 dark:text-orange-400">
+          <CardDescription className="text-attention/90">
             The shop needs updated files before this order can be printed.
           </CardDescription>
         )}
       </CardHeader>
       <CardContent className="space-y-3">
         {order.revision_note ? (
-          <p className="whitespace-pre-wrap text-sm text-orange-800 dark:text-orange-300">
+          <p className="whitespace-pre-wrap text-sm text-foreground/85">
             {order.revision_note}
           </p>
         ) : (
           needsRevision && (
-            <p className="text-sm text-orange-800 dark:text-orange-300">
+            <p className="text-sm text-foreground/85">
               The shop asked you to replace the uploaded files. Use the
               Replace button on each file below, then submit them for
               review.
@@ -372,7 +372,7 @@ export default function OrderDetailPage() {
         )}
         {needsRevision && (
           <div className="space-y-2">
-            <p className="text-xs text-orange-700 dark:text-orange-400">
+            <p className="text-xs text-muted-foreground">
               Files replaced: {revisedCount} of {order.files.length}
             </p>
             <Button
@@ -393,14 +393,14 @@ export default function OrderDetailPage() {
                 : "Submit revised files for review"}
             </Button>
             {!processingReady && (
-              <p className="text-xs text-orange-700 dark:text-orange-400">
+              <p className="text-xs text-muted-foreground">
                 {order.processing_status === "failed"
                   ? "File preparation needs attention before these revisions can be submitted."
                   : "Your revised files are still being prepared. Submission opens when processing finishes."}
               </p>
             )}
             {!hasRevisedFiles && (
-              <p className="text-xs text-orange-700 dark:text-orange-400">
+              <p className="text-xs text-muted-foreground">
                 Replace at least one file (each upload is kept as a new
                 version), then send the order back for review.
               </p>
@@ -414,23 +414,23 @@ export default function OrderDetailPage() {
   return (
     <div className="space-y-6">
       {justCreated && !bannerDismissed && (
-        <Card className="border-green-200 bg-green-50 dark:border-green-900 dark:bg-green-950/40">
+        <Card className="border-success/30 bg-success/5">
           <CardHeader className="flex-row items-start justify-between space-y-0 pb-3">
-            <CardTitle className="flex items-center gap-2 text-green-800 dark:text-green-300">
+            <CardTitle className="flex items-center gap-2 text-success">
               <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" />{" "}
               Order placed successfully!
             </CardTitle>
             <Button
               variant="ghost"
               size="icon"
-              className="-mr-2 -mt-2 h-8 w-8 text-green-800 hover:bg-green-100 dark:text-green-300 dark:hover:bg-green-900/50"
+              className="-mr-2 -mt-2 h-8 w-8 text-success hover:bg-success/10"
               onClick={() => setBannerDismissed(true)}
               aria-label="Dismiss"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </Button>
           </CardHeader>
-          <CardContent className="space-y-3 text-sm text-green-700 dark:text-green-400">
+          <CardContent className="space-y-3 text-sm text-foreground/85">
             <p>
               Your tracking ID is{" "}
               <strong className="font-mono tracking-wider">
@@ -511,7 +511,7 @@ export default function OrderDetailPage() {
               <div className="flex items-center justify-between gap-2">
                 <CardTitle className="text-base">Payment</CardTitle>
                 {paidInFull && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-800 dark:bg-green-950 dark:text-green-300">
+                  <span className="inline-flex items-center gap-1 rounded-pill bg-success/15 px-2 py-0.5 text-xs font-semibold text-success">
                     <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />{" "}
                     Paid in full
                   </span>
@@ -558,7 +558,7 @@ export default function OrderDetailPage() {
 
               {order.payment_method === "pickup" &&
                 order.balance_due_peso > 0 && (
-                  <div className="flex gap-2 rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300">
+                  <div className="flex gap-2 rounded-xl border border-info/30 bg-info/5 p-3 text-sm text-info">
                     <Info
                       className="mt-0.5 h-4 w-4 shrink-0"
                       aria-hidden="true"
@@ -672,7 +672,7 @@ export default function OrderDetailPage() {
                           <p className="truncate font-medium">
                             {f.file_name}
                             {(f.current_version ?? 1) > 1 && (
-                              <span className="ml-2 rounded bg-blue-100 px-1.5 py-0.5 text-xs font-semibold text-blue-700 dark:bg-blue-950 dark:text-blue-300">
+                              <span className="ml-2 rounded-pill bg-primary/10 px-1.5 py-0.5 text-xs font-semibold text-primary">
                                 v{f.current_version}
                               </span>
                             )}

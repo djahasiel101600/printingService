@@ -3,7 +3,7 @@ schema_version: 1
 locale: en-US
 branch: main
 nodes_managed: true
-exported_at: "2026-12-04T14:27:53Z"
+exported_at: "2026-12-04T15:28:16Z"
 modules:
     "":
         dir_name: PrintEasy Platform Orchestrator
@@ -23,8 +23,8 @@ modules:
         depends_on: []
         related_to: []
     backend:
-        dir_name: Print Service Backend (Django + DRF)
-        title: Print Service Backend (Django + DRF)
+        dir_name: On-Demand Print Shop Backend (Django + DRF)
+        title: On-Demand Print Shop Backend (Django + DRF)
         scope:
             - backend/
         source_files: []

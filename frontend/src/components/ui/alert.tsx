@@ -4,14 +4,19 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const alertVariants = cva(
-  "relative w-full rounded-lg border px-4 py-3 text-sm [&>svg+div]:translate-y-[-3px] [&>svg]:absolute [&>svg]:left-4 [&>svg]:top-4 [&>svg]:text-foreground [&>svg~*]:pl-7",
+  "relative w-full rounded-xl border px-4 py-3 text-sm [&>svg+div]:translate-y-[-3px] [&>svg]:absolute [&>svg]:left-4 [&>svg]:top-4 [&>svg]:text-foreground [&>svg~*]:pl-7",
   {
     variants: {
       variant: {
         default: "bg-background text-foreground",
-        destructive: "border-destructive/50 text-destructive [&>svg]:text-destructive",
-        success: "border-emerald-300 bg-emerald-50 text-emerald-900",
-        warning: "border-amber-300 bg-amber-50 text-amber-900",
+        destructive: "border-destructive/40 bg-destructive/5 text-destructive [&>svg]:text-destructive",
+        // Status tints read from the semantic tokens (index.css), never from
+        // hardcoded Tailwind shades, so a re-theme stays in one place.
+        success: "border-success/35 bg-success/5 text-success [&_p]:text-success [&>svg]:text-success",
+        warning: "border-attention/35 bg-attention/5 text-attention [&_p]:text-attention [&>svg]:text-attention",
+        // The flyer's "here is what you must do" callout: blue frame, normal
+        // ink inside so multi-line requirement lists stay readable.
+        brand: "border-primary/30 bg-primary/5 text-card-foreground [&>svg]:text-primary",
       },
     },
     defaultVariants: {
@@ -30,7 +35,7 @@ Alert.displayName = "Alert";
 
 const AlertTitle = React.forwardRef<HTMLParagraphElement, React.HTMLAttributes<HTMLHeadingElement>>(
   ({ className, ...props }, ref) => (
-    <h5 ref={ref} className={cn("mb-1 font-medium leading-none tracking-tight", className)} {...props} />
+    <h5 ref={ref} className={cn("mb-1 font-bold leading-none tracking-tight", className)} {...props} />
   ),
 );
 AlertTitle.displayName = "AlertTitle";

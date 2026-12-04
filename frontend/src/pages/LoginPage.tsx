@@ -43,10 +43,11 @@ export default function LoginPage() {
 
   return (
     <div className="flex justify-center">
-      <Card className="w-full max-w-md">
-        <CardHeader>
+      <Card className="w-full max-w-md overflow-hidden border-primary/15 shadow-brand">
+        {/* Brand band header, same treatment as the flyer's blue title strip. */}
+        <CardHeader className="brand-gradient text-primary-foreground">
           <CardTitle>Log in</CardTitle>
-          <CardDescription>Enter your email and password to access your orders.</CardDescription>
+          <CardDescription className="text-primary-foreground/80">Enter your email and password to access your orders.</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={onSubmit} className="space-y-4">

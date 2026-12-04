@@ -56,7 +56,7 @@ export default function EpsonCallbackPage() {
         <CardContent className="space-y-4">
           {error === "not_registered" ? (
             <>
-              <div className="flex items-start gap-2 rounded-md border border-orange-200 bg-orange-50 p-3 text-sm text-orange-800">
+              <div className="flex items-start gap-2 rounded-xl border border-attention/35 bg-attention/5 p-3 text-sm text-attention">
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>
                   That Epson account has no registered printer, so no device token can be issued.
@@ -86,7 +86,7 @@ export default function EpsonCallbackPage() {
           ) : (
             <>
               {exchangeMutation.isSuccess ? (
-                <div className="flex items-center gap-2 rounded-md border border-green-200 bg-green-50 p-3 text-sm text-green-800">
+                <div className="flex items-center gap-2 rounded-xl border border-success/35 bg-success/5 p-3 text-sm text-success">
                   <ShieldCheck className="h-4 w-4" />
                   Device connected. The refresh token is stored and renews automatically.
                 </div>

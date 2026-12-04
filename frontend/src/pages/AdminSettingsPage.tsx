@@ -33,8 +33,8 @@ interface TestResult {
 }
 
 function StatusIcon({ status }: { status: string }) {
-  if (status === "success") return <CheckCircle2 className="h-4 w-4 text-green-600" />;
-  if (status === "failed") return <XCircle className="h-4 w-4 text-red-600" />;
+  if (status === "success") return <CheckCircle2 className="h-4 w-4 text-success" />;
+  if (status === "failed") return <XCircle className="h-4 w-4 text-destructive" />;
   return <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />;
 }
 
@@ -153,7 +153,7 @@ export default function AdminSettingsPage() {
                     {test.status === "success" && test.data && (
                       <span className="ml-2 text-muted-foreground">{test.data.productName} ({test.data.serialNumber})</span>
                     )}
-                    {test.status === "failed" && <p className="text-xs text-red-600">{test.error}</p>}
+                    {test.status === "failed" && <p className="text-xs text-destructive">{test.error}</p>}
                   </div>
                 </div>
               ))}
@@ -304,7 +304,7 @@ export default function AdminSettingsPage() {
                   <StatusIcon status={test.status} />
                   <div>
                     <span className="font-medium">{key.replace(/_/g, " ")}</span>
-                    {test.status === "failed" && <p className="text-xs text-red-600">{test.error}</p>}
+                    {test.status === "failed" && <p className="text-xs text-destructive">{test.error}</p>}
                   </div>
                 </div>
               ))}

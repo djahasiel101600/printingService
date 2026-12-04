@@ -38,7 +38,7 @@ export default function QuoteBreakdown({
             className={cn(
               "flex items-start justify-between gap-3 border-b pb-2 last:border-0",
               border,
-              line.kind === "promotion" && "text-emerald-700 dark:text-emerald-400",
+              line.kind === "promotion" && "text-success",
             )}
           >
             <div className="min-w-0">

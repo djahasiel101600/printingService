@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Trash2 } from "lucide-react";
+import { ListChecks, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -162,8 +162,11 @@ export default function CriteriaEditor({
 
   return (
     <div className="space-y-3">
-      <div className="space-y-1">
-        <h3 className="font-semibold">Order requirements (validation criteria)</h3>
+      <div className="brand-wash space-y-1 rounded-xl border border-primary/15 p-3">
+        <h3 className="flex items-center gap-2 font-bold text-primary">
+          <ListChecks aria-hidden className="h-4 w-4" />
+          Order requirements (validation criteria)
+        </h3>
         <p className="text-xs text-muted-foreground">
           Conditions the customer&apos;s upload and order must satisfy before it can be placed.
           Products and promotions combine additively — the strictest bound wins. No rules means
@@ -171,7 +174,7 @@ export default function CriteriaEditor({
         </p>
       </div>
       {rules.length === 0 && (
-        <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
+        <p className="rounded-xl border-2 border-dashed border-primary/30 brand-wash p-3 text-sm text-muted-foreground">
           No requirements — any valid upload is accepted.
         </p>
       )}
@@ -179,9 +182,9 @@ export default function CriteriaEditor({
         {rules.map((rule, index) => {
           const ruleKey = `${idPrefix}-${rule.type}`;
           return (
-            <li key={rule.type} className="space-y-3 rounded-md border p-3">
+            <li key={rule.type} className="space-y-3 rounded-xl border border-primary/15 bg-card p-3 shadow-card">
               <div className="flex items-center justify-between gap-3">
-                <p className="text-sm font-medium">{TYPE_LABELS[rule.type]}</p>
+                <span className="pill-soft">{TYPE_LABELS[rule.type]}</span>
                 <Button
                   type="button"
                   variant="ghost"
@@ -326,7 +329,9 @@ export default function CriteriaEditor({
                   placeholder={hintFor(rule)}
                 />
               </div>
-              <p className="text-xs text-muted-foreground">{hintFor(rule)}</p>
+              <p className="rounded-lg bg-primary/5 px-2.5 py-1.5 text-xs text-muted-foreground">
+                {hintFor(rule)}
+              </p>
             </li>
           );
         })}
@@ -339,7 +344,7 @@ export default function CriteriaEditor({
         >
           <SelectTrigger
             aria-label="Add a requirement rule"
-            className="max-w-64"
+            className="max-w-64 rounded-pill border-dashed"
             id={`${idPrefix}-add`}
           >
             <SelectValue placeholder="+ Add requirement" />

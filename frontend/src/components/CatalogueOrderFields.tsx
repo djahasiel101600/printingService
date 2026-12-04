@@ -1,4 +1,4 @@
-import { Loader2, RefreshCw } from "lucide-react";
+import { Check, Loader2, RefreshCw } from "lucide-react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -94,7 +94,7 @@ export default function CatalogueOrderFields({
         <CardTitle className="flex items-center gap-2.5">
           <span
             aria-hidden="true"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground"
+            className="brand-gradient flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold text-primary-foreground shadow-brand"
           >
             1
           </span>
@@ -158,7 +158,7 @@ export default function CatalogueOrderFields({
             </div>
 
             {product && (
-              <div className="rounded-md border bg-muted/40 p-3 text-sm">
+              <div className="brand-wash rounded-xl border border-primary/15 p-3 text-sm sm:p-4">
                 <div className="flex flex-col gap-3 sm:flex-row">
                   {product.cover_image_url && (
                     <img
@@ -166,34 +166,46 @@ export default function CatalogueOrderFields({
                       alt={`${product.name} cover photo`}
                       loading="lazy"
                       decoding="async"
-                      className="h-32 w-full rounded-md object-cover sm:h-24 sm:w-32 sm:shrink-0"
+                      className="h-32 w-full rounded-lg object-cover shadow-card sm:h-24 sm:w-32 sm:shrink-0"
                     />
                   )}
                   <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-medium">{product.name}</p>
-                      <span className="text-xs text-muted-foreground">{product.category}</span>
+                      <p className="font-bold">{product.name}</p>
+                      <span className="pill-soft">{product.category}</span>
                     </div>
                     {product.description && (
                       <p className="text-muted-foreground">{product.description}</p>
                     )}
-                    <p className="font-medium">
+                    <p className="font-semibold text-primary">
                       {formatPeso(product.price_peso)} per {product.unit_label}
                     </p>
                     {product.instructions && (
-                      <Alert>
+                      <Alert variant="brand">
                         <AlertDescription className="whitespace-pre-line">
                           {product.instructions}
                         </AlertDescription>
                       </Alert>
                     )}
                     {requirementHints.length > 0 && (
-                      <Alert>
+                      <Alert variant="brand">
                         <AlertDescription>
-                          <p className="font-medium">Before placing this order you must:</p>
-                          <ul className="mt-1 list-disc space-y-1 pl-4">
+                          <p className="font-bold text-primary">
+                            Before placing this order you must:
+                          </p>
+                          {/* Ticked like the artwork's claim strip, so each
+                              requirement reads as a box to check off. */}
+                          <ul className="mt-2 space-y-1.5">
                             {requirementHints.map((hint) => (
-                              <li key={hint}>{hint}</li>
+                              <li key={hint} className="flex items-start gap-2">
+                                <span
+                                  aria-hidden="true"
+                                  className="feature-check mt-0.5 h-4 w-4"
+                                >
+                                  <Check className="h-2.5 w-2.5" />
+                                </span>
+                                {hint}
+                              </li>
                             ))}
                           </ul>
                         </AlertDescription>
@@ -245,7 +257,7 @@ export default function CatalogueOrderFields({
               />
             </div>
 
-            <div className="rounded-md border bg-muted/40 p-3" aria-live="polite">
+            <div className="brand-wash rounded-xl border border-primary/15 p-3 sm:p-4" aria-live="polite">
               {quoteLoading ? (
                 <p className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -266,7 +278,7 @@ export default function CatalogueOrderFields({
                   <QuoteBreakdown lines={quote.lines} title="Fixed price" />
                   <div className="flex items-center justify-between gap-3 border-t pt-3">
                     <span className="text-sm font-medium">Fixed total</span>
-                    <span className="text-lg font-bold tabular-nums">
+                    <span className="text-lg font-extrabold tabular-nums text-primary">
                       {formatPeso(quote.subtotal_peso)}
                     </span>
                   </div>

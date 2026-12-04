@@ -330,7 +330,7 @@ export default function CatalogueProductForm({
               />
               <FieldError id="product-name-error" message={errors.name} />
             </div>
-            <div className="space-y-3 rounded-md border p-4 sm:col-span-2">
+            <div className="space-y-3 rounded-2xl border border-primary/15 bg-card p-4 sm:col-span-2">
               <div className="space-y-1">
                 <Label htmlFor="product-cover">Cover photo</Label>
                 <p id="product-cover-help" className="text-xs text-muted-foreground">
@@ -346,10 +346,10 @@ export default function CatalogueProductForm({
                 onChange={(event) => selectCover(event.target.files?.[0])}
                 aria-invalid={!!coverError}
                 aria-describedby={coverError ? "product-cover-help product-cover-error" : "product-cover-help"}
-                className="file:mr-3 file:rounded-md file:border-0 file:bg-muted file:px-3 file:py-2 file:text-sm"
+                className="file:mr-3 file:rounded-pill file:border-0 file:bg-primary/10 file:px-3 file:py-2 file:text-sm file:font-semibold file:text-primary"
               />
               {displayedCoverUrl ? (
-                <div className="overflow-hidden rounded-md border bg-muted">
+                <div className="overflow-hidden rounded-xl border-2 border-primary/20 bg-muted shadow-sm">
                   <img
                     src={displayedCoverUrl}
                     alt={`${form.name || "Product"} cover preview`}
@@ -357,7 +357,7 @@ export default function CatalogueProductForm({
                   />
                 </div>
               ) : (
-                <div className="flex h-28 items-center justify-center gap-2 rounded-md border border-dashed bg-muted/40 text-sm text-muted-foreground">
+                <div className="flex h-28 items-center justify-center gap-2 rounded-xl border-2 border-dashed border-primary/35 brand-wash text-sm text-muted-foreground">
                   <ImagePlus className="h-5 w-5" aria-hidden="true" />
                   No cover photo uploaded
                 </div>
@@ -374,8 +374,8 @@ export default function CatalogueProductForm({
                   Remove cover photo
                 </Button>
               )}
-              <div className="space-y-2 rounded-md bg-muted/40 p-3">
-                <p className="flex items-center gap-1.5 text-xs font-medium">
+              <div className="space-y-2 rounded-xl border border-primary/20 brand-wash p-3">
+                <p className="flex items-center gap-1.5 text-xs font-bold text-primary">
                   <Info className="h-3.5 w-3.5" aria-hidden="true" />
                   Cover photo layout guide
                 </p>
@@ -386,7 +386,7 @@ export default function CatalogueProductForm({
                 </p>
                 <div className="flex flex-wrap items-end gap-4">
                   <figure className="space-y-1">
-                    <div className="h-24 w-32 overflow-hidden rounded-md border bg-background">
+                    <div className="h-24 w-32 overflow-hidden rounded-lg border-2 border-primary/25 bg-background shadow-sm">
                       {displayedCoverUrl ? (
                         <img src={displayedCoverUrl} alt="" className="h-full w-full object-cover" />
                       ) : (
@@ -400,7 +400,7 @@ export default function CatalogueProductForm({
                     </figcaption>
                   </figure>
                   <figure className="space-y-1">
-                    <div className="h-16 w-full max-w-72 overflow-hidden rounded-md border bg-background">
+                    <div className="h-16 w-full max-w-72 overflow-hidden rounded-lg border-2 border-primary/25 bg-background shadow-sm">
                       {displayedCoverUrl ? (
                         <img src={displayedCoverUrl} alt="" className="h-full w-full object-cover" />
                       ) : (

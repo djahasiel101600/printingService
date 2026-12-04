@@ -605,7 +605,7 @@ export default function AdminOrderDetailPage() {
                     </div>
                   )}
 
-                  <p className="rounded bg-amber-50 px-2 py-1.5 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                  <p className="rounded-lg bg-attention/10 px-2 py-1.5 text-xs text-attention">
                     Fixed pricing uses the saved product price. File, page, color, and print-setting
                     changes do not alter the catalogue subtotal.
                   </p>
@@ -709,7 +709,7 @@ export default function AdminOrderDetailPage() {
                 placeholder="Add a note for the team…"
               />
               {notesDirty && (
-                <p className="text-xs text-amber-700 dark:text-amber-400">
+                <p className="text-xs text-attention">
                   Unsaved changes
                 </p>
               )}
@@ -954,15 +954,15 @@ function AlertBanner({
   return (
     <div
       role="alert"
-      className="flex items-start gap-3 rounded-lg border border-amber-300 border-l-4 border-l-amber-500 bg-amber-50 p-4 dark:border-amber-800 dark:border-l-amber-500 dark:bg-amber-950/40"
+      className="flex items-start gap-3 rounded-xl border border-attention/35 border-l-4 border-l-attention bg-attention/5 p-4"
     >
       <AlertTriangle
         aria-hidden
-        className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400"
+        className="mt-0.5 h-5 w-5 shrink-0 text-attention"
       />
-      <div className="space-y-1 text-sm text-amber-900 dark:text-amber-100">
+      <div className="space-y-1 text-sm text-foreground/85">
         <p className="font-medium">{title}</p>
-        <div className="space-y-1 text-xs text-amber-900/90 dark:text-amber-100/90">
+        <div className="space-y-1 text-xs text-muted-foreground">
           {children}
         </div>
       </div>
@@ -987,7 +987,7 @@ function Row({
       <span
         className={cn(
           "min-w-0 break-words text-right tabular-nums",
-          emphasis && "font-semibold text-amber-700 dark:text-amber-400",
+          emphasis && "font-semibold text-attention",
           capitalize && "capitalize",
         )}
       >
@@ -1023,7 +1023,7 @@ function PrintJobRow({
             {job.file_name || job.epson_job_id}
           </span>
           {job.is_reprint && (
-            <span className="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-medium text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">
+            <span className="shrink-0 rounded-pill bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
               Reprint
             </span>
           )}
@@ -1055,7 +1055,7 @@ function PrintJobRow({
         {job.completed_at ? ` · finished ${formatDate(job.completed_at)}` : ""}
       </p>
       {job.error_message && (
-        <p className="mt-2 rounded bg-red-50 px-2 py-1 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">
+        <p className="mt-2 rounded-lg bg-destructive/10 px-2 py-1 text-xs text-destructive">
           {job.error_message}
         </p>
       )}

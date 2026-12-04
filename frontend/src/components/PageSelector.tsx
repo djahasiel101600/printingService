@@ -109,7 +109,7 @@ export default function PageSelector({
           Invert
         </Button>
         {effective.length > 0 && (
-          <span className="ml-auto font-medium tabular-nums text-indigo-700">
+          <span className="ml-auto font-medium tabular-nums text-primary">
             {formatPageRange(effective)}
           </span>
         )}

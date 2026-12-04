@@ -130,7 +130,7 @@ export default function AdminCustomersPage() {
                       <TableCell className="text-right font-medium">{customer.order_count}</TableCell>
                       <TableCell>
                         {customer.is_active ? (
-                          <Badge className="bg-emerald-100 text-emerald-800">Active</Badge>
+                          <Badge className="bg-success/15 text-success">Active</Badge>
                         ) : (
                           <Badge variant="secondary">Disabled</Badge>
                         )}

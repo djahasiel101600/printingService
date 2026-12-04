@@ -261,12 +261,12 @@ export default function FilePreviewDialog({
                 : file.file_type}
             </span>
             {file.page_selection_active && (
-              <span className="font-medium text-indigo-700 dark:text-indigo-300">
+              <span className="font-medium text-primary">
                 Printing pages {formatPageRange(file.selected_pages)}
               </span>
             )}
             {file.replaced_by_admin && (
-              <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+              <span className="inline-flex items-center gap-1 text-success">
                 <FileText className="h-3 w-3" aria-hidden="true" /> converted by
                 the shop
               </span>
@@ -629,7 +629,7 @@ function PreviewError({
       role="alert"
       className="flex h-full min-h-[24rem] flex-col items-center justify-center gap-3 p-6 text-center"
     >
-      <AlertTriangle className="h-8 w-8 text-amber-500" aria-hidden="true" />
+      <AlertTriangle className="h-8 w-8 text-attention" aria-hidden="true" />
       <p className="max-w-md text-sm text-muted-foreground">{message}</p>
       {hint && (
         <details className="max-w-md text-left text-xs text-muted-foreground">
@@ -691,9 +691,9 @@ function DocumentBody({
 
   // Styled like a page on a desk, so it reads as the document rather than as app UI.
   return (
-    <div className="mx-auto my-4 max-w-3xl space-y-4 rounded-md bg-background p-5 shadow-sm sm:p-8">
+    <div className="mx-auto my-4 max-w-3xl space-y-4 rounded-xl bg-background p-5 shadow-card sm:p-8">
       {truncated && (
-        <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+        <p className="rounded-lg bg-attention/10 px-3 py-2 text-xs text-attention">
           Showing the beginning of this document only. Download the file to see
           all of it.
         </p>

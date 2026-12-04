@@ -375,13 +375,13 @@ export default function QuickPrintPage() {
     if (paid) {
       return (
         <div className="mx-auto max-w-lg">
-          <Card className="border-green-200 bg-green-50">
+          <Card className="border-success/30 bg-success/5">
             <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-green-800">
+              <CardTitle className="flex items-center gap-2 text-success">
                 <CheckCircle2 className="h-5 w-5" /> Payment received!
               </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-3 text-sm text-green-700">
+            <CardContent className="space-y-3 text-sm text-foreground/85">
               <p>
                 Order <strong className="tracking-wider">{createdOrder.tracking_id}</strong> is
                 paid. Our staff reviews every job before it hits the printer.
@@ -420,13 +420,13 @@ export default function QuickPrintPage() {
     if (checkoutFailed) {
       return (
         <div className="mx-auto max-w-lg">
-          <Card className="border-amber-200 bg-amber-50">
+          <Card className="border-attention/30 bg-attention/5">
             <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-amber-800">
+              <CardTitle className="flex items-center gap-2 text-attention">
                 <Wallet className="h-5 w-5" /> Order created — payment pending
               </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-3 text-sm text-amber-700">
+            <CardContent className="space-y-3 text-sm text-foreground/80">
               <p>
                 Your order <strong className="tracking-wider">{createdOrder.tracking_id}</strong>{" "}
                 was created, but we couldn't start the payment. You can pay any time from the
@@ -540,13 +540,13 @@ export default function QuickPrintPage() {
     // Pay upon pickup: order already sits in the review queue.
     return (
       <div className="mx-auto max-w-lg">
-        <Card className="border-green-200 bg-green-50">
+        <Card className="border-success/30 bg-success/5">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-green-800">
+            <CardTitle className="flex items-center gap-2 text-success">
               <CheckCircle2 className="h-5 w-5" /> Order placed!
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-3 text-sm text-green-700">
+          <CardContent className="space-y-3 text-sm text-foreground/85">
             <p>
               Tracking ID <strong className="tracking-wider">{createdOrder.tracking_id}</strong>{" "}
               — pay when you collect your printout. Bring ₱

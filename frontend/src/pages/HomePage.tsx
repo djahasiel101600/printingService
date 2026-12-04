@@ -2,7 +2,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRight,
   Check,
-  CheckCircle2,
   ExternalLink,
   FileText,
   Gift,
@@ -165,50 +164,53 @@ export default function HomePage() {
       {activePromotion && (
         <Link
           to={`/offers/${activePromotion.slug}`}
-          className="group flex flex-col gap-4 rounded-2xl border border-primary/40 bg-primary/5 p-5 transition-colors hover:bg-primary/10 sm:flex-row sm:items-center sm:justify-between sm:p-6"
+          className="brand-gradient group flex flex-col gap-4 rounded-2xl p-5 text-primary-foreground shadow-brand transition-[filter] hover:brightness-110 sm:flex-row sm:items-center sm:justify-between sm:p-6"
         >
           <div className="flex items-start gap-4">
-            <span className="rounded-xl bg-primary p-3 text-primary-foreground"><Gift className="h-6 w-6" aria-hidden="true" /></span>
+            <span className="rounded-xl bg-white/15 p-3 ring-1 ring-white/25"><Gift className="h-6 w-6" aria-hidden="true" /></span>
             <div>
-              <p className="text-xs font-bold uppercase tracking-wide text-primary">Limited-time offer</p>
-              <h2 className="mt-1 text-xl font-bold">{activePromotion.banner_text || activePromotion.landing_title || activePromotion.name}</h2>
-              {activePromotion.ends_at && <p className="mt-1 text-sm text-muted-foreground">Ends {new Date(activePromotion.ends_at).toLocaleDateString("en-PH", { dateStyle: "long" })}</p>}
+              <p className="pill-gold w-fit">Limited-time offer</p>
+              <h2 className="mt-2 text-xl font-extrabold text-white">{activePromotion.banner_text || activePromotion.landing_title || activePromotion.name}</h2>
+              {activePromotion.ends_at && <p className="mt-1 text-sm text-white/80">Ends {new Date(activePromotion.ends_at).toLocaleDateString("en-PH", { dateStyle: "long" })}</p>}
             </div>
           </div>
-          <span className="flex shrink-0 items-center gap-2 text-sm font-semibold text-primary">See the offer <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" /></span>
+          <span className="flex shrink-0 items-center gap-2 text-sm font-semibold text-gold">See the offer <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" /></span>
         </Link>
       )}
       {/* ------------------------------------------------------------ hero */}
+      {/* The artwork's blue header band: gradient, dotted paper texture and a
+          white arc where the band hands over to the page. */}
       <section
         aria-labelledby="hero-title"
-        className="relative overflow-hidden rounded-3xl border bg-muted/40 px-6 py-12 sm:px-12 sm:py-16"
+        className="brand-gradient brand-arc relative overflow-hidden rounded-3xl px-6 pb-20 pt-12 text-primary-foreground shadow-brand sm:px-12 sm:pb-28 sm:pt-16"
       >
         {/* Soft dotted "paper" texture */}
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-0 text-primary/15 [background-image:radial-gradient(currentColor_1px,transparent_1px)] [background-size:20px_20px] [mask-image:linear-gradient(to_bottom_left,black,transparent_70%)]"
+          className="pointer-events-none absolute inset-0 text-primary-foreground/15 [background-image:radial-gradient(currentColor_1px,transparent_1px)] [background-size:20px_20px] [mask-image:linear-gradient(to_bottom_left,black,transparent_70%)]"
         />
         <div
           aria-hidden
-          className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-primary/10 blur-3xl"
+          className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-brand-bright/40 blur-3xl"
         />
 
-        <div className="relative grid items-center gap-12 lg:grid-cols-[1.1fr_0.9fr]">
+        <div className="relative z-10 grid items-center gap-12 lg:grid-cols-[1.1fr_0.9fr]">
           <div>
             <h1
               id="hero-title"
-              className="max-w-2xl text-balance text-4xl font-bold tracking-tight sm:text-6xl sm:leading-[1.05]"
+              className="max-w-2xl text-balance text-4xl font-extrabold tracking-tight text-white sm:text-6xl sm:leading-[1.05]"
             >
-              Print anything. No printer knowledge required.
+              Print anything.{" "}
+              <span className="text-gold">No printer knowledge required.</span>
             </h1>
-            <p className="mt-5 max-w-xl text-base text-muted-foreground sm:text-lg">
+            <p className="mt-5 max-w-xl text-base text-white/85 sm:text-lg">
               Upload your documents or photos, tell us what you need in plain
               language, and pay online. We print it and let you know when it's
               ready.
             </p>
 
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-              <Button asChild size="lg" className="w-full sm:w-auto">
+              <Button asChild size="lg" variant="gold" className="w-full sm:w-auto">
                 <Link to="/order">
                   Start a print order
                   <ArrowRight aria-hidden className="ml-2 h-4 w-4" />
@@ -216,35 +218,35 @@ export default function HomePage() {
               </Button>
               <Button
                 asChild
-                variant="outline"
                 size="lg"
-                className="w-full bg-background/60 sm:w-auto"
+                className="w-full bg-white/10 text-white ring-1 ring-white/30 shadow-none hover:bg-white/15 hover:text-white sm:w-auto"
               >
                 <Link to="/track">Track an order</Link>
               </Button>
             </div>
-            <p className="mt-4 text-sm text-muted-foreground">
-              <Link to="/register" className="font-semibold text-primary underline-offset-4 hover:underline">Create a free account</Link>{" "}
+            <p className="mt-4 text-sm text-white/80">
+              <Link to="/register" className="font-semibold text-gold underline-offset-4 hover:underline">Create a free account</Link>{" "}
               to keep every order, verification, and pickup update in one place.
             </p>
 
-            <ul className="mt-8 flex flex-col gap-2 text-sm text-muted-foreground sm:flex-row sm:flex-wrap sm:gap-x-6">
+            {/* The artwork's footer strip: three claims, blue tick, gold-free
+                white card so they stay the loudest thing under the headline. */}
+            <ul className="mt-10 grid gap-4 rounded-2xl bg-card px-5 py-4 shadow-brand sm:grid-cols-3 sm:gap-2">
               {ASSURANCES.map((item) => (
-                <li key={item} className="flex items-center gap-2">
-                  <CheckCircle2
-                    aria-hidden
-                    className="h-4 w-4 shrink-0 text-primary"
-                  />
+                <li key={item} className="feature-strip-item">
+                  <span aria-hidden className="feature-check">
+                    <Check className="h-3.5 w-3.5" />
+                  </span>
                   {item}
                 </li>
               ))}
             </ul>
 
             {/* Who is behind it, and where, right where first-time visitors look. */}
-            <p className="mt-8 flex items-start gap-2 border-t pt-5 text-sm text-muted-foreground sm:items-center">
+            <p className="mt-8 flex items-start gap-2 border-t border-white/20 pt-5 text-sm text-white/80 sm:items-center">
               <MapPin
                 aria-hidden
-                className="mt-0.5 h-4 w-4 shrink-0 text-primary sm:mt-0"
+                className="mt-0.5 h-4 w-4 shrink-0 text-gold sm:mt-0"
               />
               <span>
                 Printed at {SHOP.name} in Santa Ana, Tubay, Agusan del Norte.
@@ -273,15 +275,15 @@ export default function HomePage() {
               <li
                 key={step.title}
                 // A thin line connects each step's icon to the next.
-                className="relative pb-10 pl-16 last:pb-0 before:absolute before:bottom-0 before:left-6 before:top-14 before:w-px before:bg-border last:before:hidden"
+                className="relative pb-10 pl-16 last:pb-0 before:absolute before:bottom-0 before:left-6 before:top-14 before:w-px before:bg-primary/25 last:before:hidden"
               >
-                <div className="absolute left-0 top-0 flex h-12 w-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm ring-4 ring-background">
+                <div className="brand-gradient absolute left-0 top-0 flex h-12 w-12 items-center justify-center rounded-full text-primary-foreground shadow-brand ring-4 ring-background">
                   <step.icon aria-hidden className="h-5 w-5" />
                 </div>
-                <p className="text-xs font-medium text-muted-foreground">
+                <p className="pill-soft w-fit">
                   Step {i + 1}
                 </p>
-                <h3 className="text-lg font-semibold">{step.title}</h3>
+                <h3 className="mt-2 text-lg font-bold">{step.title}</h3>
                 <p className="mt-1 max-w-md text-sm leading-relaxed text-muted-foreground">
                   {step.desc}
                 </p>
@@ -298,7 +300,7 @@ export default function HomePage() {
               A short walkthrough — upload your file, we review it, you pay,
               then collect your prints.
             </p>
-            <div className="overflow-hidden rounded-2xl border bg-muted shadow-lg ring-1 ring-primary/10">
+            <div className="overflow-hidden rounded-2xl border border-primary/15 bg-muted shadow-brand ring-1 ring-primary/10">
               <div className="aspect-video w-full">
                 <iframe
                   src={WALKTHROUGH_EMBED_URL}
@@ -349,8 +351,10 @@ export default function HomePage() {
                     <article
                       key={product.id}
                       className={cn(
-                        "group flex flex-col overflow-hidden rounded-2xl border bg-card shadow-sm transition-shadow hover:shadow-lg",
-                        product.is_featured && "border-primary/50 shadow-md ring-1 ring-primary/20",
+                        "group flex flex-col overflow-hidden rounded-2xl border bg-card shadow-card transition-[box-shadow,transform] hover:-translate-y-0.5 hover:shadow-brand",
+                        product.is_featured
+                          ? "border-primary/45 ring-2 ring-primary/20"
+                          : "border-primary/10",
                       )}
                     >
                       {product.cover_image_url ? (
@@ -364,7 +368,7 @@ export default function HomePage() {
                       ) : (
                         <div
                           aria-hidden="true"
-                          className="flex aspect-[16/9] w-full items-center justify-center bg-muted/60 text-primary/50"
+                          className="brand-wash flex aspect-[16/9] w-full items-center justify-center text-primary/50"
                         >
                           <Store className="h-10 w-10" />
                         </div>
@@ -376,12 +380,12 @@ export default function HomePage() {
                           </div>
                           <div className="flex flex-wrap justify-end gap-2">
                             {product.is_featured && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">
+                              <span className="pill-gold">
                                 <Sparkles aria-hidden className="h-3 w-3" />
                                 Featured
                               </span>
                             )}
-                            <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                            <span className="rounded-pill bg-muted px-2.5 py-1 text-xs font-semibold text-muted-foreground">
                               {product.category}
                             </span>
                           </div>
@@ -399,7 +403,7 @@ export default function HomePage() {
                           )}
                         </div>
                         <div className="mt-5 border-t border-dashed pt-4">
-                          <p className="text-2xl font-bold">
+                          <p className="text-2xl font-extrabold tabular-nums text-primary">
                             {formatPeso(product.price_peso)}
                             <span className="ml-1 text-sm font-normal text-muted-foreground">
                               per {product.unit_label}
@@ -529,7 +533,7 @@ export default function HomePage() {
       {/* ----------------------------------------------------- closing prompt */}
       <section
         aria-labelledby="cta-title"
-        className="relative overflow-hidden rounded-3xl bg-primary px-6 py-12 text-primary-foreground sm:px-12 sm:py-14"
+        className="brand-gradient brand-base-line relative overflow-hidden rounded-3xl px-6 py-12 text-primary-foreground shadow-brand sm:px-12 sm:py-14"
       >
         <div
           aria-hidden
@@ -537,14 +541,14 @@ export default function HomePage() {
         />
         <div className="relative flex flex-col items-start justify-between gap-6 sm:flex-row sm:items-center">
           <div>
-            <h2 id="cta-title" className="text-2xl font-bold tracking-tight sm:text-3xl">
+            <h2 id="cta-title" className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
               Ready to print?
             </h2>
-            <p className="mt-1 text-primary-foreground/80">
+            <p className="mt-1 text-white/85">
               Upload your first file and we'll take it from there.
             </p>
           </div>
-          <Button asChild size="lg" variant="secondary" className="w-full sm:w-auto">
+          <Button asChild size="lg" variant="gold" className="w-full sm:w-auto">
             <Link to="/order">
               Start a print order
               <ArrowRight aria-hidden className="ml-2 h-4 w-4" />

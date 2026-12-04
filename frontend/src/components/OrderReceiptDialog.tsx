@@ -27,10 +27,10 @@ const methodLabel = (method: string) =>
 function paymentChipClass(status: string) {
   const s = status.toLowerCase();
   if (s.includes("paid") || s.includes("success")) {
-    return "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300";
+    return "bg-success/15 text-success";
   }
   if (s.includes("refund")) {
-    return "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300";
+    return "bg-attention/15 text-attention";
   }
   if (s.includes("fail") || s.includes("expire") || s.includes("cancel")) {
     return "bg-destructive/10 text-destructive";

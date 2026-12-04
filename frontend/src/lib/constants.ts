@@ -218,13 +218,13 @@ export const ATTENTION_STATUSES: OrderStatus[] = [
 export const PRINT_JOB_STATUS_STYLES: Record<string, string> = {
   created: "bg-muted text-muted-foreground",
   submitted: "bg-muted text-muted-foreground",
-  executed: "bg-indigo-100 text-indigo-800",
-  printing: "bg-blue-100 text-blue-800",
-  completed: "bg-emerald-100 text-emerald-800",
-  on_hold: "bg-red-100 text-red-800",
+  executed: "bg-info/15 text-info",
+  printing: "bg-progress/15 text-progress",
+  completed: "bg-success/15 text-success",
+  on_hold: "bg-destructive/10 text-destructive",
   // Distinct from "failed": the printer itself cancelled this job.
-  canceled: "bg-amber-200 text-amber-900",
-  failed: "bg-red-100 text-red-900",
+  canceled: "bg-attention/15 text-attention",
+  failed: "bg-danger/15 text-danger",
 };
 
 export function printJobStatusStyle(status: string): string {

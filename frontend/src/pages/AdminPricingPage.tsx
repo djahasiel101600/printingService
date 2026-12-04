@@ -928,7 +928,7 @@ export default function AdminPricingPage() {
                 </AlertDescription>
               </Alert>
             ) : (
-              <Alert className="border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+              <Alert className="border-attention/35 bg-attention/5 text-attention [&_p]:text-attention [&>svg]:text-attention">
                 <AlertTriangle className="h-4 w-4" aria-hidden="true" />
                 <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
                   <span>
@@ -1114,7 +1114,7 @@ export default function AdminPricingPage() {
             </div>
 
             {duplicateRule && (
-              <Alert className="border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+              <Alert className="border-attention/35 bg-attention/5 text-attention [&_p]:text-attention [&>svg]:text-attention">
                 <AlertTriangle className="h-4 w-4" aria-hidden="true" />
                 <AlertDescription>
                   A rule for this exact combination already exists (

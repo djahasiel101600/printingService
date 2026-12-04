@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: backend
-title: Print Service Backend (Django + DRF)
+title: On-Demand Print Shop Backend (Django + DRF)
 scope:
     - backend/
 source_files: []

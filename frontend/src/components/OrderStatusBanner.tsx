@@ -182,9 +182,10 @@ export function OrderStepper({ status, className }: { status: string; className?
           <li key={phase.label} className="flex items-center gap-1">
             <span
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-medium",
+                "inline-flex items-center gap-1.5 rounded-pill px-2.5 py-1 text-xs font-medium",
                 done && "bg-success/15 text-success",
-                current && "bg-primary/10 text-primary",
+                // The active step is a solid brand pill, matching the flyer badges.
+                current && "bg-primary font-bold text-primary-foreground shadow-sm",
                 state === "upcoming" && "text-muted-foreground",
               )}
               // The current step is announced, not just coloured.
@@ -195,7 +196,7 @@ export function OrderStepper({ status, className }: { status: string; className?
               {current && <span className="sr-only">(current step)</span>}
             </span>
             {index < ORDER_PHASES.length - 1 && (
-              <span aria-hidden="true" className={cn("h-px w-3", done ? "bg-success/40" : "bg-border")} />
+              <span aria-hidden="true" className={cn("h-0.5 w-3 rounded-pill", done ? "bg-success/40" : "bg-border")} />
             )}
           </li>
         );

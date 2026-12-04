@@ -159,7 +159,7 @@ function OrderCard({
         "group relative overflow-hidden transition-all motion-reduce:transition-none",
         "hover:-translate-y-px hover:border-foreground/20 hover:bg-muted/40 hover:shadow-sm motion-reduce:hover:translate-y-0",
         "focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2",
-        hasUrgent && "border-l-4 border-l-amber-500",
+        hasUrgent && "border-l-4 border-l-attention",
       )}
     >
       <CardContent className="space-y-3 p-4 sm:p-5">
@@ -217,9 +217,9 @@ function OrderCard({
               <li
                 key={flag.text}
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium",
+                  "inline-flex items-center gap-1 rounded-pill px-2 py-0.5 text-xs font-medium",
                   flag.tone === "urgent"
-                    ? "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+                    ? "bg-attention/15 text-attention"
                     : "bg-muted text-muted-foreground",
                 )}
               >
@@ -552,7 +552,7 @@ export default function AdminOrdersPage() {
                   {NEEDS_ACTION.has(s.value) && (
                     <span
                       aria-hidden
-                      className="h-1.5 w-1.5 rounded-full bg-amber-500"
+                      className="h-1.5 w-1.5 rounded-full bg-attention"
                     />
                   )}
                   {s.label}

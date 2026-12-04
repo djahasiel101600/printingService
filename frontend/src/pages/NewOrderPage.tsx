@@ -133,7 +133,7 @@ function StepTitle({ step, children }: { step?: number; children: ReactNode }) {
       {step !== undefined && (
         <span
           aria-hidden="true"
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground"
+          className="brand-gradient flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold text-primary-foreground shadow-brand"
         >
           {step}
         </span>
@@ -226,9 +226,9 @@ export function GuestDetailsCard({
                 key={m.value}
                 htmlFor={m.id}
                 className={cn(
-                  "flex min-w-[7rem] flex-1 cursor-pointer items-center gap-2 rounded-md border p-2.5 font-normal transition-colors",
+                  "flex min-w-[7rem] flex-1 cursor-pointer items-center gap-2 rounded-pill border p-2.5 font-normal transition-colors",
                   method === m.value
-                    ? "border-primary bg-primary/5 font-medium"
+                    ? "border-primary bg-primary/10 font-semibold text-primary shadow-sm"
                     : "hover:bg-accent/50",
                 )}
               >
@@ -803,7 +803,7 @@ export default function NewOrderPage({
     <>
       <form onSubmit={onSubmit} noValidate className="space-y-6">
         <div className="space-y-3">
-          <h1 className="text-2xl font-bold">
+          <h1 className="text-3xl font-extrabold tracking-tight">
             {adminMode ? "New order for a customer" : "What would you like to print?"}
           </h1>
           <p className="max-w-2xl text-muted-foreground">
@@ -816,28 +816,34 @@ export default function NewOrderPage({
                 : "Add your files and we'll take care of the rest. No printer settings to figure out, and a real person reviews every job before it prints."}
           </p>
           {!adminMode && (
-            <ul className="flex flex-wrap gap-x-6 gap-y-1.5 text-sm text-muted-foreground">
-              <li className="flex items-center gap-1.5">
-                <Upload className="h-4 w-4 text-primary" aria-hidden="true" />
+            <ul className="flex flex-wrap gap-2 pt-1 text-sm">
+              <li className="pill-soft">
+                <Upload className="h-4 w-4" aria-hidden="true" />
                 Any common file works
               </li>
-              <li className="flex items-center gap-1.5">
-                <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
+              <li className="pill-soft">
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
                 {isCatalogue ? "Fixed price before you order" : "Settings are chosen for you"}
               </li>
-              <li className="flex items-center gap-1.5">
-                <UserCheck className="h-4 w-4 text-primary" aria-hidden="true" />
+              <li className="pill-soft">
+                <UserCheck className="h-4 w-4" aria-hidden="true" />
                 Checked by a person before printing
               </li>
             </ul>
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-2 rounded-lg border bg-muted/40 p-2" aria-label="Order type">
+        {/* Segmented control: one pill containing the two order modes, so the
+            choice reads as a switch rather than two loose buttons. */}
+        <div
+          className="grid grid-cols-2 gap-1.5 rounded-pill border bg-muted/60 p-1.5"
+          aria-label="Order type"
+        >
           <Button
             type="button"
             variant={!isCatalogue ? "default" : "ghost"}
             aria-pressed={!isCatalogue}
+            className="shadow-none"
             onClick={() => selectOrderMode("custom")}
           >
             Custom print
@@ -846,6 +852,7 @@ export default function NewOrderPage({
             type="button"
             variant={isCatalogue ? "default" : "ghost"}
             aria-pressed={isCatalogue}
+            className="shadow-none"
             onClick={() => selectOrderMode("catalogue")}
           >
             Catalogue service
@@ -919,19 +926,21 @@ export default function NewOrderPage({
                   }}
                   onDrop={onDrop}
                   className={cn(
-                    "flex cursor-pointer flex-col items-center justify-center rounded-md border-2 border-dashed p-6 text-center transition-colors focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2",
+                    "flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-8 text-center transition-colors focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2",
                     dragging
-                      ? "border-primary bg-primary/5"
+                      ? "border-primary bg-primary/10"
                       : errors.files
-                        ? "border-destructive/60"
-                        : "hover:border-primary/50 hover:bg-accent/30",
+                        ? "border-destructive/60 bg-destructive/5"
+                        : "border-primary/35 brand-wash hover:border-primary/60",
                   )}
                 >
-                  <Upload
-                    className="mb-2 h-8 w-8 text-muted-foreground"
+                  <span
                     aria-hidden="true"
-                  />
-                  <span className="text-sm font-medium">
+                    className="brand-gradient mb-3 flex h-12 w-12 items-center justify-center rounded-full text-primary-foreground shadow-brand"
+                  >
+                    <Upload className="h-6 w-6" />
+                  </span>
+                  <span className="text-sm font-semibold">
                     {dragging
                       ? isCatalogue
                         ? "Drop your source file"
@@ -944,7 +953,7 @@ export default function NewOrderPage({
                           ? "Drop one source file here, or click to choose"
                           : "Drop your files here, or click to choose"}
                   </span>
-                  <span className="mt-0.5 text-xs text-muted-foreground">
+                  <span className="mt-1 text-xs text-muted-foreground">
                     PDF, JPG, PNG, WEBP, DOCX, XLSX, PPTX, TXT, MD, CSV
                   </span>
                   {/* Visually hidden, not display:none, so it stays reachable by keyboard. */}
@@ -963,7 +972,7 @@ export default function NewOrderPage({
                   <p
                     id="files-error"
                     role="alert"
-                    className="text-sm text-destructive"
+                    className="rounded-lg bg-destructive/5 px-3 py-2 text-sm text-destructive"
                   >
                     {errors.files}
                   </p>
@@ -972,7 +981,7 @@ export default function NewOrderPage({
                   <p
                     id="criteria-error"
                     role="alert"
-                    className="text-sm text-destructive"
+                    className="rounded-lg bg-destructive/5 px-3 py-2 text-sm text-destructive"
                   >
                     This service has requirements your files don&apos;t meet yet:{" "}
                     {errors.criteria}
@@ -1014,7 +1023,7 @@ export default function NewOrderPage({
                         return (
                           <li
                             key={fileKey(f)}
-                            className="flex items-center justify-between gap-2 rounded-md bg-muted/50 px-3 py-2 text-sm"
+                            className="flex items-center justify-between gap-2 rounded-xl border border-primary/10 bg-muted/40 px-3 py-2 text-sm"
                           >
                             <div className="flex min-w-0 items-center gap-3">
                               <Icon
@@ -1029,7 +1038,7 @@ export default function NewOrderPage({
                                   {pages !== null &&
                                     ` · ${pages} ${plural(pages, "page", "pages")}`}
                                 </p>
-                                <p className="flex items-center gap-1 text-xs text-green-700 dark:text-green-400">
+                                <p className="flex items-center gap-1 text-xs text-success">
                                   <Check
                                     className="h-3 w-3 shrink-0"
                                     aria-hidden="true"
@@ -1134,7 +1143,7 @@ export default function NewOrderPage({
 
                 {/* Price feedback right beside the choices that cause it. */}
                 <div
-                  className="flex items-center justify-between gap-3 rounded-md bg-muted/50 px-3 py-2.5 text-sm"
+                  className="brand-wash flex items-center justify-between gap-3 rounded-xl border border-primary/15 px-3 py-2.5 text-sm"
                   aria-live="polite"
                 >
                   <div>
@@ -1143,7 +1152,7 @@ export default function NewOrderPage({
                       Color and paper type change the price.
                     </p>
                   </div>
-                  <p className="shrink-0 text-right font-semibold">
+                  <p className="shrink-0 text-right font-bold tabular-nums text-primary">
                     {files.length === 0 ? (
                       <span className="text-xs font-normal text-muted-foreground">
                         Add files to see it
@@ -1255,10 +1264,10 @@ export default function NewOrderPage({
                 </CardHeader>
                 <CardContent className="space-y-3">
                   {selectedCustomer ? (
-                    <div className="flex items-center justify-between gap-2 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm dark:border-green-900 dark:bg-green-950/40">
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-success/30 bg-success/5 px-3 py-2 text-sm">
                       <span className="flex min-w-0 items-center gap-2">
                         <Check
-                          className="h-4 w-4 shrink-0 text-green-600"
+                          className="h-4 w-4 shrink-0 text-success"
                           aria-hidden="true"
                         />
                         <span className="font-medium">
@@ -1382,9 +1391,9 @@ export default function NewOrderPage({
 
           {/* Stays in view on desktop so the submit button is never a long scroll away. */}
           <aside className="lg:sticky lg:top-20">
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Order summary</CardTitle>
+            <Card className="overflow-hidden border-primary/15 shadow-brand">
+              <CardHeader className="brand-gradient text-primary-foreground">
+                <CardTitle className="text-base text-white">Order summary</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
                 <dl className="space-y-2 text-sm">
@@ -1431,13 +1440,13 @@ export default function NewOrderPage({
                     {isCatalogue ? "Updating fixed price…" : estimating ? "Counting your pages…" : "Updating price…"}
                   </p>
                 ) : quote ? (
-                  <div className="rounded-lg border bg-card px-4 py-3 shadow-sm space-y-2">
+                  <div className="space-y-2 rounded-xl border border-primary/20 bg-card px-4 py-3 shadow-card">
                     <div className="flex items-center justify-between gap-3">
                       <div>
                         <p className="text-xs text-muted-foreground">
                           {isCatalogue ? "Fixed total" : "Estimated total"}
                         </p>
-                        <p className="text-2xl font-bold">
+                        <p className="text-2xl font-extrabold tabular-nums text-primary">
                           ₱{quote.subtotal_peso.toFixed(2)}
                         </p>
                       </div>
@@ -1458,7 +1467,7 @@ export default function NewOrderPage({
                     {(quote.discount_total ?? 0) > 0 && (
                       <div className="space-y-1 border-t pt-2 text-xs">
                         <div className="flex justify-between gap-3"><span className="text-muted-foreground">Subtotal</span><span className="tabular-nums">{formatPeso(quote.gross_subtotal_peso ?? quote.subtotal_peso)}</span></div>
-                        <div className="flex justify-between gap-3 font-medium text-emerald-700 dark:text-emerald-400"><span>Promotion discount</span><span className="tabular-nums">−{formatPeso(quote.discount_total_peso ?? 0)}</span></div>
+                        <div className="flex justify-between gap-3 font-semibold text-success"><span>Promotion discount</span><span className="tabular-nums">−{formatPeso(quote.discount_total_peso ?? 0)}</span></div>
                       </div>
                     )}
                     <QuoteBreakdown lines={quote.lines} className="pt-1" />
@@ -1499,7 +1508,7 @@ export default function NewOrderPage({
                     >
                       {item.done ? (
                         <Check
-                          className="h-4 w-4 text-green-600"
+                          className="h-4 w-4 text-success"
                           aria-hidden="true"
                         />
                       ) : (
@@ -1513,6 +1522,7 @@ export default function NewOrderPage({
                 <div className="space-y-2">
                   <Button
                     type="submit"
+                    variant="gold"
                     className="w-full"
                     disabled={isSubmitting || quotePending}
                   >
@@ -1539,7 +1549,7 @@ export default function NewOrderPage({
                       aria-valuemin={0}
                       aria-valuemax={100}
                       aria-valuenow={uploadPct}
-                      className="h-1.5 overflow-hidden rounded-full bg-muted"
+                      className="h-1.5 overflow-hidden rounded-full bg-primary/15"
                     >
                       <div
                         className="h-full bg-primary transition-[width]"

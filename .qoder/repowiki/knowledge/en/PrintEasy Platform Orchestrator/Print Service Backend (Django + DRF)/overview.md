@@ -1,1 +1,0 @@
-Django + Django REST Framework backend for an on-demand print shop, exposing REST APIs for accounts, catalogue, pricing, orders, payments, printing, and activity logging with Epson Connect and PayMongo integrations.

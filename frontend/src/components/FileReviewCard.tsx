@@ -204,7 +204,7 @@ return (
               </p>
             )}
             {spec?.free_text_instructions && (
-              <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">
+              <p className="mt-1 rounded-lg bg-attention/10 px-2 py-1 text-xs text-attention">
                 “{spec.free_text_instructions}”
               </p>
             )}
@@ -234,7 +234,7 @@ return (
 
       <div className="space-y-3 p-3">
         {needsPreparedLayout ? (
-          <p className="flex items-start gap-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <p className="flex items-start gap-2 rounded-lg bg-attention/10 px-3 py-2 text-xs text-attention">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>
               Catalogue orders require a shop-prepared layout. Upload the finished product
@@ -243,7 +243,7 @@ return (
             </span>
           </p>
         ) : !file.print_ready && (
-          <p className="flex items-start gap-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <p className="flex items-start gap-2 rounded-lg bg-attention/10 px-3 py-2 text-xs text-attention">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>
               The printer only accepts PDF and image files. Preview it to check the content,
@@ -254,13 +254,13 @@ return (
         )}
 
         {file.rendered_by_admin && !isCatalogue && (
-          <p className="text-xs text-emerald-700">
+          <p className="text-xs text-success">
             This document was rendered into a printable PDF here (text layout on the sheet).
           </p>
         )}
 
         {file.replaced_by_admin && !needsPreparedLayout && (
-          <p className="text-xs text-emerald-700">
+          <p className="text-xs text-success">
             {isCatalogue
               ? "Shop-prepared layout uploaded. This file can now be approved."
               : "The shop replaced the original upload with this converted file."}

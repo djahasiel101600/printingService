@@ -49,10 +49,11 @@ export default function RegisterPage() {
 
   return (
     <div className="flex justify-center">
-      <Card className="w-full max-w-md">
-        <CardHeader>
+      <Card className="w-full max-w-md overflow-hidden border-primary/15 shadow-brand">
+        {/* Brand band header, same treatment as the flyer's blue title strip. */}
+        <CardHeader className="brand-gradient text-primary-foreground">
           <CardTitle>Create an account</CardTitle>
-          <CardDescription>Save your details and track all your orders in one place.</CardDescription>
+          <CardDescription className="text-primary-foreground/80">Save your details and track all your orders in one place.</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={onSubmit} className="space-y-4">
@@ -86,7 +87,7 @@ export default function RegisterPage() {
                 autoComplete="new-password"
               />
             </div>
-            <div className="flex items-start gap-3 rounded-md border p-3">
+            <div className="flex items-start gap-3 rounded-xl border border-primary/20 bg-primary/5 p-3">
               <Checkbox
                 id="marketing-opt-in"
                 checked={form.marketing_opt_in}

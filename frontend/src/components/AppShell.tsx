@@ -131,14 +131,25 @@ function isPathActive(pathname: string, { to, end }: NavItem) {
     : pathname === to || pathname.startsWith(`${to}/`);
 }
 
-/** One style for every nav link. The drawer gets taller touch targets. */
+/**
+ * One style for every nav link. The drawer gets taller touch targets.
+ * The top bar is a solid blue band (the shop artwork), so its links are
+ * white-on-brand; the drawer stays a light panel, so it keeps the token
+ * colours. Same component, two grounds — hence the `onBrand` split.
+ */
 function navClass(isActive: boolean, size: "bar" | "drawer" = "bar") {
+  const onBrand = size === "bar";
   return cn(
-    "flex items-center gap-2 rounded-md px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-    size === "drawer" ? "py-3" : "py-2",
+    "flex items-center gap-2 px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2",
+    size === "drawer" ? "rounded-lg py-3" : "rounded-pill py-2",
+    onBrand ? "focus-visible:ring-white/70" : "focus-visible:ring-ring",
     isActive
-      ? "bg-accent font-medium text-accent-foreground"
-      : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+      ? onBrand
+        ? "bg-white/15 font-semibold text-white ring-1 ring-white/25"
+        : "bg-accent font-medium text-accent-foreground"
+      : onBrand
+        ? "text-white/85 hover:bg-white/10 hover:text-white"
+        : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
   );
 }
 
@@ -150,15 +161,26 @@ function initials(user: NonNullable<AuthUser>) {
   return displayName(user).trim().charAt(0).toUpperCase() || "?";
 }
 
-/** Role chip. */
-function UserBadge({ className }: { className?: string }) {
+/** Role chip. `tone` follows the ground it sits on: the blue band needs light
+ * ink on translucent fills, while the drawer and the account menu are light
+ * panels and keep the token tints. */
+function UserBadge({
+  className,
+  tone = "brand",
+}: {
+  className?: string;
+  tone?: "brand" | "light";
+}) {
   const { user } = useAuth();
   if (!user) return null;
   if (user.is_shop_admin) {
     return (
       <span
         className={cn(
-          "rounded bg-primary/10 px-1.5 py-0.5 text-xs font-semibold text-primary",
+          "rounded-pill px-2 py-0.5 text-xs font-bold",
+          tone === "brand"
+            ? "bg-gold text-gold-foreground"
+            : "bg-primary/10 text-primary",
           className,
         )}
       >
@@ -170,7 +192,10 @@ function UserBadge({ className }: { className?: string }) {
     return (
       <span
         className={cn(
-          "rounded bg-progress/15 px-1.5 py-0.5 text-xs font-semibold text-progress",
+          "rounded-pill px-2 py-0.5 text-xs font-bold",
+          tone === "brand"
+            ? "bg-white/15 text-white ring-1 ring-white/25"
+            : "bg-progress/15 text-progress",
           className,
         )}
       >
@@ -181,11 +206,22 @@ function UserBadge({ className }: { className?: string }) {
   return null;
 }
 
-function Avatar({ user }: { user: NonNullable<AuthUser> }) {
+function Avatar({
+  user,
+  tone = "brand",
+}: {
+  user: NonNullable<AuthUser>;
+  tone?: "brand" | "light";
+}) {
   return (
     <span
       aria-hidden="true"
-      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary"
+      className={cn(
+        "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold",
+        tone === "brand"
+          ? "bg-white/15 text-white ring-1 ring-white/25"
+          : "bg-primary/10 text-primary",
+      )}
     >
       {initials(user)}
     </span>
@@ -235,7 +271,7 @@ function StaffMenu({ items }: { items: NavItem[] }) {
 
   if (items.length === 1) {
     return (
-      <div className="hidden items-center border-l pl-3 md:flex">
+      <div className="hidden items-center border-l border-white/25 pl-3 md:flex">
         <NavLinks items={items} />
       </div>
     );
@@ -244,15 +280,16 @@ function StaffMenu({ items }: { items: NavItem[] }) {
   const activeItem = items.find((item) => isPathActive(pathname, item));
 
   return (
-    <div className="hidden items-center border-l pl-3 md:flex">
+    <div className="hidden items-center border-l border-white/25 pl-3 md:flex">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
             size="sm"
             className={cn(
-              "gap-1.5",
-              activeItem && "bg-accent font-medium text-accent-foreground",
+              "gap-1.5 text-white/90 hover:bg-white/10 hover:text-white",
+              activeItem &&
+                "bg-white/15 font-semibold text-white ring-1 ring-white/25",
             )}
           >
             {activeItem ? activeItem.label : "Staff tools"}
@@ -297,7 +334,7 @@ function UserMenu({
         <Button
           variant="ghost"
           size="sm"
-          className="max-w-[14rem] gap-2 px-2"
+          className="max-w-[14rem] gap-2 px-2 text-white/90 hover:bg-white/10 hover:text-white"
           aria-label={`Account menu for ${displayName(user)}`}
         >
           <Avatar user={user} />
@@ -312,7 +349,7 @@ function UserMenu({
             <span className="block min-w-0 truncate text-sm font-medium">
               {displayName(user)}
             </span>
-            <UserBadge />
+            <UserBadge tone="light" />
           </div>
           <span className="block truncate text-xs text-muted-foreground">
             {user.email}
@@ -346,10 +383,16 @@ function UserMenu({
 function AuthButtons({ className }: { className?: string }) {
   return (
     <div className={cn("flex items-center gap-2", className)}>
-      <Button asChild variant="ghost" size="sm">
+      <Button
+        asChild
+        variant="ghost"
+        size="sm"
+        className="text-white/85 hover:bg-white/10 hover:text-white"
+      >
         <Link to="/login">Log in</Link>
       </Button>
-      <Button asChild size="sm">
+      {/* The one gold pill in the chrome: signing up is the shop's prize. */}
+      <Button asChild size="sm" variant="gold">
         <Link to="/register">Sign up</Link>
       </Button>
     </div>
@@ -377,12 +420,13 @@ export default function AppShell() {
       {/* Keyboard users can jump past navigation on every page. */}
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-pill focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-bold focus:text-primary"
       >
         Skip to main content
       </a>
 
-      <header className="sticky top-0 z-40 border-b bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80">
+      {/* The shop's blue band, closed off with the artwork's gold base line. */}
+      <header className="brand-gradient brand-base-line sticky top-0 z-40 text-primary-foreground shadow-brand">
         <div className="mx-auto flex h-14 w-full max-w-6xl items-center gap-2 px-4">
           {/* Below md the navigation lives in the drawer, so the trigger shows. */}
           <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
@@ -390,7 +434,7 @@ export default function AppShell() {
               <Button
                 variant="ghost"
                 size="icon"
-                className="-ml-2 md:hidden"
+                className="-ml-2 text-white/90 hover:bg-white/10 hover:text-white md:hidden"
                 aria-label="Open navigation menu"
               >
                 <Menu className="h-5 w-5" aria-hidden="true" />
@@ -445,13 +489,13 @@ export default function AppShell() {
                 {user ? (
                   <div className="space-y-3">
                     <div className="flex items-center gap-3">
-                      <Avatar user={user} />
+                      <Avatar user={user} tone="light" />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="truncate text-sm font-medium">
                             {displayName(user)}
                           </span>
-                          <UserBadge />
+                          <UserBadge tone="light" />
                         </div>
                         <span className="block truncate text-xs text-muted-foreground">
                           {user.email}
@@ -491,9 +535,19 @@ export default function AppShell() {
           </Sheet>
 
           {/* The wordmark stays visible on phones so the brand is never lost. */}
-          <Link to="/" className="flex items-center gap-2 font-bold">
-            <FileText className="h-5 w-5 text-primary" aria-hidden="true" />
-            PrintEasy
+          <Link
+            to="/"
+            className="flex items-center gap-2 text-base font-extrabold tracking-tight"
+          >
+            <span
+              aria-hidden="true"
+              className="flex h-7 w-7 items-center justify-center rounded-pill bg-white/15 ring-1 ring-white/25"
+            >
+              <FileText className="h-4 w-4" />
+            </span>
+            <span>
+              Print<span className="text-gold">Easy</span>
+            </span>
           </Link>
 
           <nav
@@ -522,7 +576,7 @@ export default function AppShell() {
         <Outlet />
       </main>
 
-      <footer className="border-t py-6 text-center text-xs text-muted-foreground">
+      <footer className="mt-auto border-t border-primary/15 bg-card/70 py-6 text-center text-xs text-muted-foreground">
         <p>PrintEasy. Every order is checked by a person before it prints.</p>
       </footer>
     </div>

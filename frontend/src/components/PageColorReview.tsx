@@ -115,7 +115,7 @@ export default function PageColorReview({ order, file, disabled }: PageColorRevi
       </div>
 
       {file.color_analysis?.warning && (
-        <p className="flex items-start gap-2 rounded bg-amber-50 px-2 py-1.5 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+        <p className="flex items-start gap-2 rounded-lg bg-attention/10 px-2 py-1.5 text-xs text-attention">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           {file.color_analysis.warning}
         </p>

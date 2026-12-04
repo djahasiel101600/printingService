@@ -56,11 +56,28 @@ export default {
           DEFAULT: "hsl(var(--danger))",
           foreground: "hsl(var(--danger-foreground))",
         },
+        // Decorative brand extensions (see index.css). Gold is a highlight
+        // ink, not a status: never use it for success, warning or error.
+        gold: {
+          DEFAULT: "hsl(var(--gold))",
+          foreground: "hsl(var(--gold-foreground))",
+        },
+        brand: {
+          deep: "hsl(var(--brand-deep))",
+          bright: "hsl(var(--brand-bright))",
+        },
+      },
+      boxShadow: {
+        // Blue-tinted shadows, so elevation reads as part of the brand rather
+        // than a neutral grey smudge on the pale blue page.
+        card: "0 10px 28px -18px hsl(218 55% 30% / 0.35)",
+        brand: "0 18px 38px -22px hsl(225 82% 32% / 0.45)",
       },
       borderRadius: {
         lg: "var(--radius)",
         md: "calc(var(--radius) - 2px)",
         sm: "calc(var(--radius) - 4px)",
+        pill: "999px",
       },
     },
   },

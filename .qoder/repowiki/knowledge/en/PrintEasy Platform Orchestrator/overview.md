@@ -1,1 +1,1 @@
-Top-level orchestrator for the PrintEasy print-shop platform, wiring a Django/DRF backend and Vite/React frontend into a single Docker Compose stack behind Cloudflare.
+Top-level deployment orchestrator that builds and runs the Django/DRF backend, Vite/React frontend, PostgreSQL, Redis, Celery workers, and a backup job as one Docker Compose stack behind Cloudflare.

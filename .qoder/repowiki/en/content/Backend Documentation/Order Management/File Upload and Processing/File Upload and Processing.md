@@ -11,15 +11,19 @@
 - [test_revision_reupload.py](file://backend/apps/orders/test_revision_reupload.py)
 - [test_estimate.py](file://backend/apps/orders/test_estimate.py)
 - [media.py](file://backend/apps/common/media.py)
+- [criteria.py](file://backend/apps/common/criteria.py)
 - [print_service_urls.py](file://backend/print_service/urls.py)
+- [test_criteria.py](file://backend/apps/orders/test_criteria.py)
 </cite>
 
 ## Update Summary
 **Changes Made**
-- Added a new security model section documenting the secure media serving implementation.
-- Updated file access control documentation to clarify that only the catalogue subtree is publicly accessible while all other uploaded documents remain private.
-- Enhanced path traversal protection details and content type validation for uploaded files.
-- Added references to the secure media serving utilities and URL routing configuration.
+- Added comprehensive documentation for the merged validation criteria system that enforces minimum/maximum file sizes, required file types (MIME restrictions), and minimum resolution requirements.
+- Updated file type validation section to document the new MIME-based validation system with closed allow-lists.
+- Enhanced size limits documentation to include both minimum and maximum file size constraints through the criteria engine.
+- Added detailed coverage of the resolution validation system for images with dimension checking.
+- Updated error handling examples to include criteria validation failures and structured rejection responses.
+- Added new sections covering the criteria merging logic between products and promotions.
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -27,14 +31,15 @@
 3. [Core Components](#core-components)
 4. [Architecture Overview](#architecture-overview)
 5. [Detailed Component Analysis](#detailed-component-analysis)
-6. [Security Model and Media Serving](#security-model-and-media-serving)
-7. [Dependency Analysis](#dependency-analysis)
-8. [Performance Considerations](#performance-considerations)
-9. [Troubleshooting Guide](#troubleshooting-guide)
-10. [Conclusion](#conclusion)
+6. [Validation Criteria System](#validation-criteria-system)
+7. [Security Model and Media Serving](#security-model-and-media-serving)
+8. [Dependency Analysis](#dependency-analysis)
+9. [Performance Considerations](#performance-considerations)
+10. [Troubleshooting Guide](#troubleshooting-guide)
+11. [Conclusion](#conclusion)
 
 ## Introduction
-This document explains the file upload and processing pipeline for print orders. It covers how files are validated, analyzed, previewed, converted, and printed; how revisions are versioned and archived; and how errors are handled. The system now implements a strict security model where only the catalogue subtree is publicly accessible while all other uploaded documents remain private through ownership-checked API endpoints.
+This document explains the file upload and processing pipeline for print orders. It covers how files are validated, analyzed, previewed, converted, and printed; how revisions are versioned and archived; and how errors are handled. The system now implements a strict security model where only the catalogue subtree is publicly accessible while all other uploaded documents remain private through ownership-checked API endpoints. Additionally, the system enforces comprehensive validation criteria including minimum/maximum file sizes, required file types (MIME restrictions), and minimum resolution requirements through a unified criteria validation system.
 
 ## Project Structure
 The upload and processing logic lives primarily in the Orders application:
@@ -43,11 +48,13 @@ The upload and processing logic lives primarily in the Orders application:
 - Services perform color analysis, page counting, document rendering, print preparation, and queueing.
 - Celery tasks schedule background processing and maintenance jobs.
 - URL routing wires endpoints to view classes with secure media serving.
+- Shared criteria validation engine provides reusable validation rules for products and promotions.
 
 ```mermaid
 graph TB
 Client["Client"] --> API["REST API<br/>OrderCreateView / OrderEstimateView / Reupload"]
 API --> Validation["Upload Validation<br/>validate_upload_batch"]
+API --> Criteria["Criteria Validation<br/>evaluate_rules / merge_rules"]
 API --> Storage["Storage Helpers<br/>stage_bytes / activate_staged_upload"]
 API --> Processing["Processing Pipeline<br/>page_count_for / analyze_* / render_document / rebuild_print_file"]
 Processing --> Color["Color Analysis<br/>analyze_image / analyze_pdf / analyze_document_pages"]
@@ -66,6 +73,7 @@ Media["Secure Media Serving<br/>private_file_response / public_catalogue_media"]
 - [tasks.py:1-25](file://backend/apps/orders/tasks.py#L1-L25)
 - [color_analysis.py:73-234](file://backend/apps/orders/services/color_analysis.py#L73-L234)
 - [media.py:58-82](file://backend/apps/common/media.py#L58-L82)
+- [criteria.py:1-419](file://backend/apps/common/criteria.py#L1-L419)
 
 **Section sources**
 - [urls.py:1-67](file://backend/apps/orders/urls.py#L1-L67)
@@ -77,6 +85,8 @@ Media["Secure Media Serving<br/>private_file_response / public_catalogue_media"]
 - OrderFileVersion: Immutable snapshot of a superseded upload used for audit and archival.
 - PrintSpecification: Per-order or per-file print options mapped to printer parameters.
 - OrderStatusHistory: Audit trail for order state transitions.
+- CriterionUpload: Data structure representing uploads evaluated against validation criteria.
+- CriterionFailure: Structured failure response for validation criterion violations.
 
 Key behaviors:
 - Extension validation restricts uploads to previewable formats.
@@ -84,11 +94,13 @@ Key behaviors:
 - Color analysis determines mono vs color per page with confidence levels.
 - Edit actions (crop/split/resize/center) are recorded and applied to produce edited artifacts.
 - Print-ready selection prefers final or edited artifacts when valid.
+- Validation criteria enforce minimum/maximum file sizes, required MIME types, and minimum image resolutions.
 
 **Section sources**
 - [models.py:284-463](file://backend/apps/orders/models.py#L284-L463)
 - [models.py:482-514](file://backend/apps/orders/models.py#L482-L514)
 - [models.py:516-530](file://backend/apps/orders/models.py#L516-L530)
+- [criteria.py:60-84](file://backend/apps/common/criteria.py#L60-L84)
 
 ## Architecture Overview
 The pipeline has two modes:
@@ -100,6 +112,7 @@ sequenceDiagram
 participant Client as "Client"
 participant API as "OrderCreateView"
 participant Validator as "validate_upload_batch"
+participant Criteria as "Criteria Validation"
 participant Storage as "Storage Helpers"
 participant Model as "Order / OrderFile"
 participant Pipeline as "Processing Pipeline"
@@ -110,6 +123,11 @@ participant Queue as "Celery Task"
 Client->>API : POST /api/orders/ (multipart)
 API->>Validator : Validate files
 Validator-->>API : Validated items
+API->>Criteria : evaluate_rules(merged_criteria, uploads)
+Criteria-->>API : Failures or success
+alt Criteria failed
+API-->>Client : 400 criteria_not_met
+else Criteria passed
 API->>Storage : stage_bytes / activate_staged_upload
 API->>Model : Create Order + OrderFile rows
 alt Async enabled
@@ -122,12 +140,14 @@ Pipeline->>Preview : build_preview (documents)
 Pipeline->>PrintPrep : prepare_order_for_print / print_area_label
 end
 API-->>Client : 201 Created + order + quote + processing status
+end
 ```
 
 **Diagram sources**
 - [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
 - [tasks.py:1-25](file://backend/apps/orders/tasks.py#L1-L25)
 - [color_analysis.py:73-234](file://backend/apps/orders/services/color_analysis.py#L73-L234)
+- [criteria.py:353-362](file://backend/apps/common/criteria.py#L353-L362)
 
 ## Detailed Component Analysis
 
@@ -208,11 +228,12 @@ PrintSpecification "1" o-- "1" OrderFile : "order_file"
 - [models.py:482-514](file://backend/apps/orders/models.py#L482-L514)
 
 ### File Type Validation, Size Limits, and Security Checks
-Validation occurs early in the pipeline:
+Validation occurs early in the pipeline with enhanced criteria-based enforcement:
 - Allowed extensions are enforced by a validator on the file field and by batch validation utilities.
 - Legacy Office formats (doc/xls/ppt) are rejected at upload time with guidance to use modern equivalents.
 - Size limits are enforced through throttling and validation helpers; oversized files return structured errors.
 - Unsupported types and corrupted files result in safe error responses without persisting data.
+- **Updated**: Validation criteria now enforce minimum/maximum file sizes, required MIME types, and minimum image resolutions through a unified criteria system.
 
 Endpoints involved:
 - Order creation validates all files before creating records.
@@ -223,12 +244,16 @@ Practical examples:
 - Unsupported extension returns a 400 with a descriptive detail and code.
 - Legacy format returns a 400 hinting the modern alternative.
 - Oversized file returns a 400 with an "exceeds" message.
+- **Updated**: Minimum file size violation returns structured failure with required bytes and actual sizes.
+- **Updated**: Maximum file size violation returns structured failure with upper bound exceeded.
+- **Updated**: Resolution requirement violation returns structured failure with required dimensions and actual measurements.
 
 **Section sources**
 - [models.py:256-278](file://backend/apps/orders/models.py#L256-L278)
 - [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
 - [views.py:517-567](file://backend/apps/orders/views.py#L517-L567)
 - [test_estimate.py:62-95](file://backend/apps/orders/test_estimate.py#L62-L95)
+- [criteria.py:292-327](file://backend/apps/common/criteria.py#L292-L327)
 
 ### Multi-Stage Processing Workflow
 Processing stages include:
@@ -247,8 +272,10 @@ Asynchronous path:
 ```mermaid
 flowchart TD
 Start(["Start"]) --> Validate["Validate extension and size"]
-Validate --> |Valid| CountPages["Count pages"]
+Validate --> |Valid| CriteriaCheck["Evaluate validation criteria"]
 Validate --> |Invalid| Error["Return 400 with code"]
+CriteriaCheck --> |Failed| CriteriaError["Return 400 criteria_not_met"]
+CriteriaCheck --> |Passed| CountPages["Count pages"]
 CountPages --> AnalyzeColor["Analyze color per page"]
 AnalyzeColor --> PreviewDoc{"Is document?"}
 PreviewDoc --> |Yes| BuildPreview["Build text preview"]
@@ -261,12 +288,14 @@ Ready --> |No| Failed["Mark failed and log error"]
 Success --> End(["End"])
 Failed --> End
 Error --> End
+CriteriaError --> End
 ```
 
 **Diagram sources**
 - [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
 - [views.py:517-567](file://backend/apps/orders/views.py#L517-L567)
 - [color_analysis.py:73-234](file://backend/apps/orders/services/color_analysis.py#L73-L234)
+- [criteria.py:353-362](file://backend/apps/common/criteria.py#L353-L362)
 
 **Section sources**
 - [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
@@ -307,12 +336,12 @@ API-->>Client : 200 OK (status remains REVISION_REQUESTED)
 **Diagram sources**
 - [views.py:1555-1700](file://backend/apps/orders/views.py#L1555-L1700)
 - [models.py:421-463](file://backend/apps/orders/models.py#L421-L463)
-- [test_revision_reupload.py:125-167](file://backend/apps/orders/test_revision_reupload.py#L125-167)
+- [test_revision_reupload.py:125-167](file://backend/apps/orders/test_revision_reupload.py#L125-L167)
 
 **Section sources**
 - [views.py:1555-1700](file://backend/apps/orders/views.py#L1555-L1700)
 - [models.py:421-463](file://backend/apps/orders/models.py#L421-L463)
-- [test_revision_reupload.py:125-167](file://backend/apps/orders/test_revision_reupload.py#L125-167)
+- [test_revision_reupload.py:125-167](file://backend/apps/orders/test_revision_reupload.py#L125-L167)
 
 ### Practical Examples of Endpoints, Callbacks, and Errors
 
@@ -332,6 +361,7 @@ API-->>Client : 200 OK (status remains REVISION_REQUESTED)
 - Corrupted/unreadable file: 400 with generic invalid_file detail.
 - Reupload outside revision_requested: 409 conflict.
 - Missing file field: 400 with attachment requirement.
+- **Updated**: Criteria validation failure: 400 with "criteria_not_met" code and structured failures array containing type, required, actual, and hint fields.
 
 ```mermaid
 flowchart TD
@@ -358,6 +388,106 @@ K --> L["201 Created"]
 - [views.py:517-567](file://backend/apps/orders/views.py#L517-L567)
 - [views.py:1555-1700](file://backend/apps/orders/views.py#L1555-L1700)
 - [test_estimate.py:62-95](file://backend/apps/orders/test_estimate.py#L62-L95)
+
+## Validation Criteria System
+
+**Updated** Added comprehensive documentation for the merged validation criteria system that enforces minimum/maximum file sizes, required file types (MIME restrictions), and minimum resolution requirements.
+
+### Criteria Engine Architecture
+
+The validation criteria system provides a unified approach to enforcing business rules across products and promotions:
+
+- **Closed MIME Allow-list**: Only predefined MIME types are accepted (JPEG, PNG, WebP, GIF, PDF, Office formats, plain text, Markdown, CSV).
+- **Rule Types**: Supports minimum_files, required_file_type, minimum_file_size, maximum_file_size, min_resolution, and required_fields.
+- **Strictest-Wins Merging**: Product and promotion rules are merged with the most restrictive bounds taking precedence.
+- **Structured Failures**: Each validation failure includes type, required values, actual values, and human-readable hints.
+
+```mermaid
+flowchart TD
+ProductRules["Product Rules"] --> Merge["merge_rules()"]
+PromotionRules["Promotion Rules"] --> Merge
+Merge --> StrictestWins["Strictest Bounds Win"]
+StrictestWins --> Evaluate["evaluate_rules()"]
+Evaluate --> Uploads["CriterionUpload[]"]
+Evaluate --> FieldValues["Field Values"]
+Evaluate --> Failures["CriterionFailure[]"]
+Failures --> Rejection["_criteria_rejection()"]
+```
+
+**Diagram sources**
+- [criteria.py:173-223](file://backend/apps/common/criteria.py#L173-L223)
+- [criteria.py:353-362](file://backend/apps/common/criteria.py#L353-L362)
+- [views.py:242-264](file://backend/apps/orders/views.py#L242-L264)
+
+### Supported Validation Rules
+
+#### File Type Restrictions (required_file_type)
+- Enforces specific MIME types through a closed allow-list.
+- Accepts multiple MIME types in a single rule.
+- Provides detailed error messages with expected vs actual types.
+- Example: `{"type": "required_file_type", "accept": ["image/jpeg", "image/png"]}`
+
+#### File Size Constraints (minimum_file_size / maximum_file_size)
+- Enforces minimum and maximum file size bounds in bytes.
+- Supports large files up to 1GB maximum.
+- Returns structured failures with required bytes and actual file sizes.
+- Examples: 
+  - `{"type": "minimum_file_size", "bytes": 1024}` (minimum 1KB)
+  - `{"type": "maximum_file_size", "bytes": 10485760}` (maximum 10MB)
+
+#### Image Resolution Requirements (min_resolution)
+- Enforces minimum width and height dimensions for images.
+- Automatically detects image dimensions using PIL when needed.
+- Skips dimension checks for non-image files or unknown dimensions.
+- Example: `{"type": "min_resolution", "width": 600, "height": 600}`
+
+#### Order-Level Fields (required_fields)
+- Validates customer-provided fields like guest_name, instructions, contact details.
+- Automatically satisfies fields from registered accounts.
+- Supports custom field names from a predefined allow-list.
+- Example: `{"type": "required_fields", "fields": ["guest_name", "instructions"]}`
+
+### Criteria Merging Logic
+
+When both product and promotion rules exist, the system merges them intelligently:
+
+- **Numeric Bounds**: For minimum values, takes the maximum; for maximum values, takes the minimum.
+- **MIME Types**: Takes the intersection of allowed types; raises conflict if no overlap exists.
+- **Required Fields**: Takes the union of required fields.
+- **Custom Messages**: Preserves the first custom message (product's preference).
+
+```mermaid
+sequenceDiagram
+participant Product as "Product Rules"
+participant Promotion as "Promotion Rules"
+participant Merger as "merge_rules()"
+participant Validator as "evaluate_rules()"
+Product->>Merger : validation_criteria
+Promotion->>Merger : validation_criteria
+Merger->>Merger : Apply strictest-wins logic
+Merger-->>Validator : Merged rules
+Validator->>Validator : Check uploads against rules
+Validator-->>Client : Failures or success
+```
+
+**Diagram sources**
+- [criteria.py:173-223](file://backend/apps/common/criteria.py#L173-L223)
+- [views.py:392-410](file://backend/apps/orders/views.py#L392-L410)
+
+### Integration Points
+
+The criteria system integrates at multiple points in the upload workflow:
+
+- **Order Creation**: Validates staged uploads against merged product + promotion criteria.
+- **Quote Endpoint**: Exposes merged criteria hints for customer feedback.
+- **Reupload Flow**: Revalidates replacement files against existing criteria.
+- **Admin Interfaces**: Provides CRUD operations for managing validation criteria.
+
+**Section sources**
+- [criteria.py:1-419](file://backend/apps/common/criteria.py#L1-L419)
+- [views.py:242-264](file://backend/apps/orders/views.py#L242-L264)
+- [views.py:392-410](file://backend/apps/orders/views.py#L392-L410)
+- [test_criteria.py:1-260](file://backend/apps/orders/test_criteria.py#L1-L260)
 
 ## Security Model and Media Serving
 
@@ -446,6 +576,7 @@ The upload and processing components depend on:
 - Celery tasks for background processing.
 - Serializers expose computed properties like selected pages and effective page modes.
 - Secure media serving utilities for protected file access.
+- **Updated**: Shared criteria validation engine for unified business rule enforcement across products and promotions.
 
 ```mermaid
 graph LR
@@ -456,6 +587,7 @@ Views --> Preview["document_preview.py"]
 Views --> PrintPrep["print_prep.py"]
 Views --> Tasks["tasks.py"]
 Views --> Media["common/media.py"]
+Views --> Criteria["common/criteria.py"]
 Models["models.py"] --> Serializers["serializers.py"]
 ```
 
@@ -465,6 +597,7 @@ Models["models.py"] --> Serializers["serializers.py"]
 - [models.py:284-463](file://backend/apps/orders/models.py#L284-L463)
 - [serializers.py:82-120](file://backend/apps/orders/serializers.py#L82-L120)
 - [media.py:1-83](file://backend/apps/common/media.py#L1-L83)
+- [criteria.py:1-419](file://backend/apps/common/criteria.py#L1-L419)
 
 **Section sources**
 - [views.py:1-75](file://backend/apps/orders/views.py#L1-L75)
@@ -479,6 +612,8 @@ Models["models.py"] --> Serializers["serializers.py"]
 - Caching of color analysis avoids recomputation when source bytes or document version are unchanged.
 - Print preparation selects optimal artifacts to minimize redundant conversions.
 - Secure media serving adds minimal overhead through binary signature inspection but ensures safety.
+- **Updated**: Criteria validation uses lazy dimension detection - PIL only decodes images when min_resolution rules require it, keeping the hot path efficient.
+- **Updated**: Criteria evaluation short-circuits on first failure for performance optimization.
 
 ## Troubleshooting Guide
 Common issues and resolutions:
@@ -488,10 +623,13 @@ Common issues and resolutions:
 - Reupload rejected: Confirm the order is in revision_requested; otherwise, the workflow blocks replacement.
 - Ownership verification: Use the tracking endpoint to establish guest access before reupload or resubmit.
 - Media access denied: For private files, ensure proper authentication and ownership; catalogue assets are publicly accessible.
+- **Updated**: Criteria validation failures: Review the structured failures array in the response to identify specific rule violations (minimum_files, required_file_type, minimum_file_size, maximum_file_size, min_resolution, required_fields).
+- **Updated**: Conflicting criteria: If product and promotion require incompatible file types, the system returns a criteria_conflict error requiring rule adjustment.
 
 **Section sources**
 - [test_estimate.py:62-95](file://backend/apps/orders/test_estimate.py#L62-L95)
-- [test_revision_reupload.py:153-180](file://backend/apps/orders/test_revision_reupload.py#L153-L180)
+- [test_revision_reupload.py:153-180](file://backend/apps/orders/test_revision_reupload.py#L153-180)
+- [test_criteria.py:108-260](file://backend/apps/orders/test_criteria.py#L108-L260)
 
 ## Conclusion
-The file upload and processing pipeline enforces strict validation, performs robust multi-stage processing, and maintains a clear versioning and archival strategy. The enhanced security model ensures that only catalogue materials are publicly accessible while all order documents remain private through ownership-checked endpoints. The system balances synchronous responsiveness with asynchronous scalability, provides rich previews and color analysis, surfaces actionable errors, and implements comprehensive path traversal protection with content type validation. The design ensures auditability, safety, and security across customer revisions and administrative workflows.
+The file upload and processing pipeline enforces strict validation, performs robust multi-stage processing, and maintains a clear versioning and archival strategy. The enhanced security model ensures that only catalogue materials are publicly accessible while all order documents remain private through ownership-checked endpoints. The system balances synchronous responsiveness with asynchronous scalability, provides rich previews and color analysis, surfaces actionable errors, and implements comprehensive path traversal protection with content type validation. The integrated validation criteria system now provides unified enforcement of minimum/maximum file sizes, required MIME types, and minimum image resolutions across products and promotions, ensuring consistent business rule compliance throughout the order lifecycle. The design ensures auditability, safety, and security across customer revisions and administrative workflows.
