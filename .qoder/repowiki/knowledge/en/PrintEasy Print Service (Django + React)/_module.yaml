@@ -1,0 +1,14 @@
+schema_version: 1
+module_path: ""
+title: PrintEasy Print Service (Django + React)
+scope:
+    - .gitignore
+    - DOCKER.md
+    - SETUP.md
+    - Print_Service_PRD.md
+    - docker-compose.yml
+    - openapi.spec
+    - .env.example
+source_files: []
+depends_on: []
+related_to: []

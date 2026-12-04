@@ -1,0 +1,1 @@
+Build: `npm run build` runs `tsc -b && vite build`. Development: `npm run dev` starts Vite on port 5173 with `host: true`. Tests: `npm test` / `npm run test:watch` (jsdom environment, 15s timeout). Image URL validation helper: `npm run check:file-url`. Docker build accepts `--build-arg VITE_API_URL=/api` (default) and exposes port 80; healthcheck hits `/readyz`.

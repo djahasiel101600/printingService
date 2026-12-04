@@ -1,0 +1,6 @@
+- Route definitions live in `src/App.tsx` inside a single `<Routes>` block, with protected admin routes wrapped in `<RequireAuth staffOnly|adminOnly>` rather than per-route guards.
+- Navigation items are declared as data objects (`NavItem[]`) with a `show(user)` predicate, keeping role visibility logic out of JSX and centralizing it in `AppShell.tsx`.
+- API calls go through the shared axios instance in `src/lib/api.ts`, which automatically attaches `Authorization: Bearer <token>` and `X-CSRFToken` headers; callers never set these manually.
+- Authentication state lives in the `AuthProvider` context consumed via `useAuth()`, and access tokens are kept only in memory — they are never written to localStorage or sessionStorage.
+- Reusable UI pieces are split into small presentational components under `src/components/ui/` (button, dialog, sheet, dropdown-menu, table, tabs, etc.) and composed by page-specific components.
+- Styling uses Tailwind utility classes combined with semantic HSL color tokens (`bg-primary`, `text-muted-foreground`, `bg-info`, `bg-progress`, `bg-success`, `bg-danger`) defined in `tailwind.config.js`.

@@ -4,6 +4,7 @@ from django.urls import include, path, re_path
 from django.views.static import serve as static_serve
 
 from apps.common.health_views import liveness, metrics, readiness
+from apps.common.media import public_catalogue_media
 from apps.payments.views import WebhookView
 from apps.promotions.web_views import PromotionLandingView
 
@@ -30,7 +31,10 @@ urlpatterns = [
 ]
 
 # Serve collected static assets for the Django admin. Uploaded media is private
-# and is reachable only through ownership-checked API endpoints.
+# and is reachable only through ownership-checked API endpoints, with one
+# exception: catalogue product cover photos are public marketing assets and are
+# served straight from MEDIA_ROOT under the catalogue/ subtree only.
 urlpatterns += [
     re_path(r"^static/(?P<path>.*)$", static_serve, {"document_root": str(settings.STATIC_ROOT)}),
+    re_path(r"^media/catalogue/(?P<path>.*)$", public_catalogue_media),
 ]

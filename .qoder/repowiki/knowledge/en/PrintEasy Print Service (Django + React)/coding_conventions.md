@@ -1,0 +1,4 @@
+- Runtime configuration flows exclusively through environment variables documented in `.env.example`; no secrets are committed.
+- External providers (Epson Connect, PayMongo) are enabled/disabled via `*_MOCK_MODE` flags so dev and prod stacks stay identical.
+- All containers log to `json-file` drivers with `max-size`/`max-file` rotation defined once via anchors and reused across services.
+- Each service declares a healthcheck and participates in `depends_on` with `condition: service_healthy` to enforce startup order.

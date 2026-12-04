@@ -1,0 +1,4 @@
+- Configuration is read exclusively from environment variables through helpers `env_bool` / `env_list` in `settings.py`, with every knob documented in `.env.example`.
+- Each business feature lives in its own Django app under `apps/<feature>/` and registers itself in `INSTALLED_APPS` in `settings.py`.
+- API routes are mounted under the shared prefix `/api/` by including each app's `urls.py` from `print_service/urls.py`.
+- External service toggles (Epson Connect, PayMongo, email notifications) follow a `<SERVICE>_MOCK_MODE=True` pattern so mock implementations can be enabled without code changes.

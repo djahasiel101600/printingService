@@ -6,7 +6,9 @@ import re
 from pathlib import Path
 from urllib.parse import quote
 
+from django.conf import settings
 from django.http import FileResponse
+from django.views.static import serve as static_serve
 
 SAFE_INLINE_TYPES = {"application/pdf", "image/jpeg", "image/png", "image/webp"}
 UNSAFE_TYPES = {
@@ -67,3 +69,14 @@ def private_file_response(field, *, filename: str, claimed_type: str = "", downl
     response["Content-Security-Policy"] = "sandbox; default-src 'none'"
     response["Cache-Control"] = "private, no-store"
     return response
+
+
+def public_catalogue_media(request, path):
+    """Serve public catalogue cover photos from MEDIA_ROOT/catalogue/ only.
+
+    document_root is pinned to the catalogue subtree and resolved at request
+    time, so URL traversal (``..``) can never reach private order uploads and
+    override_settings(MEDIA_ROOT=...) keeps working in tests.
+    """
+    document_root = str(Path(settings.MEDIA_ROOT) / "catalogue")
+    return static_serve(request, path, document_root=document_root)

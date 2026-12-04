@@ -1,0 +1,1 @@
+Docker Compose v2 with multi-stage build for the frontend and a shared backend image reused by gunicorn, Celery worker, and Celery beat; PostgreSQL 16 and Redis 7 as persistent state; Cloudflare tunnel ingress targeting the nginx frontend container.

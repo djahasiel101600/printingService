@@ -272,6 +272,20 @@ class CatalogueCoverImageAPITests(TestCase):
         public_product = next(item for item in public.json()["results"] if item["id"] == product.id)
         self.assertEqual(public_product["cover_image_url"], data["cover_image_url"])
 
+        # The advertised URL must actually resolve without authentication;
+        # regression guard for the nginx /media block plus the catalogue-only
+        # public route in print_service/urls.py.
+        served = self.api.get(data["cover_image_url"])
+        self.assertEqual(served.status_code, 200)
+        self.assertEqual(served["Content-Type"], "image/png")
+        served.close()  # release the file handle before temp MEDIA_ROOT cleanup
+
+    def test_private_media_subtrees_are_not_publicly_served(self):
+        self.assertEqual(self.api.get("/media/orders/whatever.pdf").status_code, 404)
+        # Traversal attempts are rejected outright (400 SuspiciousOperation)
+        # or never match the catalogue route (404) — never served (200).
+        self.assertIn(self.api.get("/media/catalogue/../orders/x.pdf").status_code, (400, 404))
+
     def test_json_update_preserves_cover_and_null_removes_it(self):
         self.product.cover_image = cover_upload()
         self.product.save(update_fields=["cover_image", "updated_at"])

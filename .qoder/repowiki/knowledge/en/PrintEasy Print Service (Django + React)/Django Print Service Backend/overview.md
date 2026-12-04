@@ -1,0 +1,1 @@
+Django + DRF backend for an on-demand print shop, exposing REST APIs for accounts, pricing, orders, payments, printing, and activity logging with Epson Connect and PayMongo integrations.

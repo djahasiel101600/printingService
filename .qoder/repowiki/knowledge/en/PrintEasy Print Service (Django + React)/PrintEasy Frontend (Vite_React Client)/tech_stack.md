@@ -1,0 +1,1 @@
+React 18 + TypeScript + Vite 5, react-router-dom 6, TanStack Query 5, axios, Radix UI primitives wrapped as shadcn-style components, Tailwind CSS 3 with HSL semantic tokens, Sonner for toast notifications, Lucide icons, QRCode React, Vitest + Testing Library for tests, Docker multi-stage build (node:22-alpine → nginx:1.27-alpine).

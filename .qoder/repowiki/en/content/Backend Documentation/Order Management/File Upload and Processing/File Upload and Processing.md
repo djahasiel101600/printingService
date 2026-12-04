@@ -1,0 +1,406 @@
+# File Upload and Processing
+
+<cite>
+**Referenced Files in This Document**
+- [models.py](file://backend/apps/orders/models.py)
+- [views.py](file://backend/apps/orders/views.py)
+- [urls.py](file://backend/apps/orders/urls.py)
+- [tasks.py](file://backend/apps/orders/tasks.py)
+- [color_analysis.py](file://backend/apps/orders/services/color_analysis.py)
+- [serializers.py](file://backend/apps/orders/serializers.py)
+- [test_revision_reupload.py](file://backend/apps/orders/test_revision_reupload.py)
+- [test_estimate.py](file://backend/apps/orders/test_estimate.py)
+</cite>
+
+## Table of Contents
+1. [Introduction](#introduction)
+2. [Project Structure](#project-structure)
+3. [Core Components](#core-components)
+4. [Architecture Overview](#architecture-overview)
+5. [Detailed Component Analysis](#detailed-component-analysis)
+6. [Dependency Analysis](#dependency-analysis)
+7. [Performance Considerations](#performance-considerations)
+8. [Troubleshooting Guide](#troubleshooting-guide)
+9. [Conclusion](#conclusion)
+
+## Introduction
+This document explains the file upload and processing pipeline for print orders. It covers how files are validated, analyzed, previewed, converted, and printed; how revisions are versioned and archived; and how errors are handled. The goal is to make the system understandable for both technical and non-technical readers while providing precise references to the source code.
+
+## Project Structure
+The upload and processing logic lives primarily in the Orders application:
+- Models define order entities, uploaded files, versions, and print specifications.
+- Views implement REST endpoints for creating orders, estimating pages, editing files, previewing content, reuploading during revisions, and administrative actions.
+- Services perform color analysis, page counting, document rendering, print preparation, and queueing.
+- Celery tasks schedule background processing and maintenance jobs.
+- URL routing wires endpoints to view classes.
+
+```mermaid
+graph TB
+Client["Client"] --> API["REST API<br/>OrderCreateView / OrderEstimateView / Reupload"]
+API --> Validation["Upload Validation<br/>validate_upload_batch"]
+API --> Storage["Storage Helpers<br/>stage_bytes / activate_staged_upload"]
+API --> Processing["Processing Pipeline<br/>page_count_for / analyze_* / render_document / rebuild_print_file"]
+Processing --> Color["Color Analysis<br/>analyze_image / analyze_pdf / analyze_document_pages"]
+Processing --> Preview["Preview Generation<br/>build_preview"]
+Processing --> PrintPrep["Print Preparation<br/>prepare_order_for_print / print_area_label"]
+API --> Queue["Celery Queue<br/>process_order_task"]
+Queue --> Processing
+API --> Response["Response<br/>Order + Quote + Processing Status"]
+```
+
+**Diagram sources**
+- [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
+- [views.py:517-567](file://backend/apps/orders/views.py#L517-L567)
+- [views.py:1555-1700](file://backend/apps/orders/views.py#L1555-L1700)
+- [tasks.py:1-25](file://backend/apps/orders/tasks.py#L1-L25)
+- [color_analysis.py:73-234](file://backend/apps/orders/services/color_analysis.py#L73-L234)
+
+**Section sources**
+- [urls.py:1-67](file://backend/apps/orders/urls.py#L1-L67)
+- [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
+- [tasks.py:1-25](file://backend/apps/orders/tasks.py#L1-L25)
+
+## Core Components
+- OrderFile: Represents an uploaded file with metadata such as type, size, checksum, page count, color analysis, edit history, and print readiness.
+- OrderFileVersion: Immutable snapshot of a superseded upload used for audit and archival.
+- PrintSpecification: Per-order or per-file print options mapped to printer parameters.
+- OrderStatusHistory: Audit trail for order state transitions.
+
+Key behaviors:
+- Extension validation restricts uploads to previewable formats.
+- Page counting supports PDFs, images, and documents.
+- Color analysis determines mono vs color per page with confidence levels.
+- Edit actions (crop/split/resize/center) are recorded and applied to produce edited artifacts.
+- Print-ready selection prefers final or edited artifacts when valid.
+
+**Section sources**
+- [models.py:284-463](file://backend/apps/orders/models.py#L284-L463)
+- [models.py:482-514](file://backend/apps/orders/models.py#L482-L514)
+- [models.py:516-530](file://backend/apps/orders/models.py#L516-L530)
+
+## Architecture Overview
+The pipeline has two modes:
+- Synchronous mode: Immediate processing during order creation or edits.
+- Asynchronous mode: Background processing via Celery tasks.
+
+```mermaid
+sequenceDiagram
+participant Client as "Client"
+participant API as "OrderCreateView"
+participant Validator as "validate_upload_batch"
+participant Storage as "Storage Helpers"
+participant Model as "Order / OrderFile"
+participant Pipeline as "Processing Pipeline"
+participant Color as "Color Analysis"
+participant Preview as "Document Preview"
+participant PrintPrep as "Print Prep"
+participant Queue as "Celery Task"
+Client->>API : POST /api/orders/ (multipart)
+API->>Validator : Validate files
+Validator-->>API : Validated items
+API->>Storage : stage_bytes / activate_staged_upload
+API->>Model : Create Order + OrderFile rows
+alt Async enabled
+API->>Queue : queue_order_processing(order, files)
+Queue->>Pipeline : process_order(order_id, key, file_ids)
+else Sync
+API->>Pipeline : page_count_for / ensure_order_file_analysis / rebuild_print_file
+Pipeline->>Color : analyze_image / analyze_pdf / analyze_document_pages
+Pipeline->>Preview : build_preview (documents)
+Pipeline->>PrintPrep : prepare_order_for_print / print_area_label
+end
+API-->>Client : 201 Created + order + quote + processing status
+```
+
+**Diagram sources**
+- [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
+- [tasks.py:1-25](file://backend/apps/orders/tasks.py#L1-L25)
+- [color_analysis.py:73-234](file://backend/apps/orders/services/color_analysis.py#L73-L234)
+
+## Detailed Component Analysis
+
+### OrderFile Model Implementation
+OrderFile stores the original upload plus optional edited and final artifacts. It tracks:
+- File type classification (PDF, image, document).
+- Content type, size, checksum.
+- Page count and selected pages.
+- Color analysis results and per-page overrides.
+- Edit action history and admin flags indicating conversion/rendering.
+- Current version counter for revision workflows.
+
+Properties provide safe accessors:
+- extension: derived from file name.
+- print_ready: requires ready processing status and, for documents, an edited or final artifact.
+- selected_pages and selected_page_count: normalized page lists and billing counts.
+- print_file and print_content_type: resolve the best artifact for printing.
+
+```mermaid
+classDiagram
+class OrderFile {
++string file_name
++string file_type
++string content_type
++int size
++string checksum
++int page_count
++dict color_analysis
++dict color_page_overrides
++list edit_actions
++list page_selection
++bool replaced_by_admin
++bool rendered_by_admin
++int current_version
++extension() string
++print_ready() bool
++selected_pages() list[int]
++selected_page_count() int
++print_file() Field
++print_file_name() string
++print_content_type() string
+}
+class OrderFileVersion {
++int version_number
++string file_name
++string file_type
++string content_type
++int size
++int page_count
++list edit_actions
++uploaded_by
++created_at
+}
+class PrintSpecification {
++string media_size
++string media_type
++string color_mode
++string sides
++string print_quality
++int copies
++bool borderless
++string orientation
++string source
++bool reverse_order
++bool collate
++string free_text_instructions
+}
+OrderFile "1" o-- "*" OrderFileVersion : "versions"
+PrintSpecification "1" o-- "1" OrderFile : "order_file"
+```
+
+**Diagram sources**
+- [models.py:284-463](file://backend/apps/orders/models.py#L284-L463)
+- [models.py:482-514](file://backend/apps/orders/models.py#L482-L514)
+
+**Section sources**
+- [models.py:284-463](file://backend/apps/orders/models.py#L284-L463)
+- [models.py:482-514](file://backend/apps/orders/models.py#L482-L514)
+
+### File Type Validation, Size Limits, and Security Checks
+Validation occurs early in the pipeline:
+- Allowed extensions are enforced by a validator on the file field and by batch validation utilities.
+- Legacy Office formats (doc/xls/ppt) are rejected at upload time with guidance to use modern equivalents.
+- Size limits are enforced through throttling and validation helpers; oversized files return structured errors.
+- Unsupported types and corrupted files result in safe error responses without persisting data.
+
+Endpoints involved:
+- Order creation validates all files before creating records.
+- Estimate endpoint applies the same extension/size rules without writing to disk or DB.
+- Reupload endpoint validates replacement files against existing order constraints.
+
+Practical examples:
+- Unsupported extension returns a 400 with a descriptive detail and code.
+- Legacy format returns a 400 hinting the modern alternative.
+- Oversized file returns a 400 with an “exceeds” message.
+
+**Section sources**
+- [models.py:256-278](file://backend/apps/orders/models.py#L256-L278)
+- [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
+- [views.py:517-567](file://backend/apps/orders/views.py#L517-L567)
+- [test_estimate.py:62-95](file://backend/apps/orders/test_estimate.py#L62-L95)
+
+### Multi-Stage Processing Workflow
+Processing stages include:
+- Page detection: Count pages for PDFs, images, and documents using dedicated helpers.
+- Color analysis: Analyze each page’s color presence and confidence; cache results keyed by source digest or document version.
+- Preview generation: Extract text/structure from Office/text documents for UI display.
+- Format conversion: Render documents into printable artifacts when needed; mark them as rendered or replaced by admin.
+- Print preparation: Compute print area labels, select the correct artifact, and validate print readiness.
+
+Synchronous path:
+- During order creation or edits, the pipeline runs immediately if async processing is disabled or pricing is locked.
+
+Asynchronous path:
+- When async processing is enabled, the order is queued; a Celery task executes processing and updates statuses.
+
+```mermaid
+flowchart TD
+Start(["Start"]) --> Validate["Validate extension and size"]
+Validate --> |Valid| CountPages["Count pages"]
+Validate --> |Invalid| Error["Return 400 with code"]
+CountPages --> AnalyzeColor["Analyze color per page"]
+AnalyzeColor --> PreviewDoc{"Is document?"}
+PreviewDoc --> |Yes| BuildPreview["Build text preview"]
+PreviewDoc --> |No| SkipPreview["Skip preview"]
+BuildPreview --> PreparePrint["Prepare print artifact"]
+SkipPreview --> PreparePrint
+PreparePrint --> Ready{"Print ready?"}
+Ready --> |Yes| Success["Mark ready and update quote"]
+Ready --> |No| Failed["Mark failed and log error"]
+Success --> End(["End"])
+Failed --> End
+Error --> End
+```
+
+**Diagram sources**
+- [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
+- [views.py:517-567](file://backend/apps/orders/views.py#L517-L567)
+- [color_analysis.py:73-234](file://backend/apps/orders/services/color_analysis.py#L73-L234)
+
+**Section sources**
+- [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
+- [views.py:517-567](file://backend/apps/orders/views.py#L517-L567)
+- [color_analysis.py:73-234](file://backend/apps/orders/services/color_analysis.py#L73-L234)
+
+### Versioning System and Archival Strategies
+Revisions preserve history:
+- On reupload, the previous OrderFile bytes are archived into OrderFileVersion with a unique version number.
+- The live OrderFile row is updated with new metadata and cleared derived artifacts.
+- current_version increments; versions are ordered and constrained to be unique per order file.
+- Audit notes record client uploads without changing order status unless resubmission occurs.
+
+Archival strategy:
+- Archived files are stored under a per-order, per-version path that includes the order tracking ID and version index.
+- Derived artifacts (edited/final) are discarded with the old version since they derive from the superseded bytes.
+
+Resubmission behavior:
+- After reupload, clients may resubmit to move the order back to pending review; ownership proof is required.
+- Resubmission outside revision_requested is rejected with a conflict response.
+
+```mermaid
+sequenceDiagram
+participant Client as "Client"
+participant API as "OrderFileReuploadView"
+participant Storage as "Storage Helpers"
+participant Model as "OrderFile / OrderFileVersion"
+participant Audit as "Order History"
+Client->>API : POST /orders/{id}/files/{fid}/reupload/
+API->>API : Check order.status == REVISION_REQUESTED
+API->>Storage : Archive old bytes -> versions path
+API->>Model : Create OrderFileVersion(version_number=current_version)
+API->>Model : Update OrderFile (new file, metadata, clear derived)
+API->>Audit : Log note "Client uploaded vN of 'name'"
+API-->>Client : 200 OK (status remains REVISION_REQUESTED)
+```
+
+**Diagram sources**
+- [views.py:1555-1700](file://backend/apps/orders/views.py#L1555-L1700)
+- [models.py:421-463](file://backend/apps/orders/models.py#L421-L463)
+- [test_revision_reupload.py:125-167](file://backend/apps/orders/test_revision_reupload.py#L125-L167)
+
+**Section sources**
+- [views.py:1555-1700](file://backend/apps/orders/views.py#L1555-L1700)
+- [models.py:421-463](file://backend/apps/orders/models.py#L421-L463)
+- [test_revision_reupload.py:125-167](file://backend/apps/orders/test_revision_reupload.py#L125-L167)
+
+### Practical Examples of Endpoints, Callbacks, and Errors
+
+#### Upload Endpoints
+- Create order: POST /api/orders/ accepts multipart files, per-file specs, and optional promotion data. Returns created order, quote, and processing status.
+- Estimate pages: POST /api/orders/estimate/ validates and analyzes without persisting; returns per-file estimates including color analysis and print readiness.
+- Reupload during revision: POST /api/orders/{order_pk}/files/{file_pk}/reupload/ archives previous version and updates live file.
+
+#### Processing Callbacks
+- Synchronous mode: Order creation calls page counting, color analysis, and print preparation directly.
+- Asynchronous mode: Order creation queues a Celery task; tasks execute processing and update order/file statuses.
+
+#### Error Handling
+- Unsupported extension: 400 with “unsupported file type”.
+- Legacy Office format: 400 with hint to use .docx/.xlsx/.pptx.
+- Oversized file: 400 with “exceeds” message.
+- Corrupted/unreadable file: 400 with generic invalid_file detail.
+- Reupload outside revision_requested: 409 conflict.
+- Missing file field: 400 with attachment requirement.
+
+```mermaid
+flowchart TD
+A["POST /api/orders/"] --> B["validate_upload_batch"]
+B --> C{"Extension allowed?"}
+C --> |No| E1["400 unsupported file type"]
+C --> |Yes| D["Create Order + OrderFile"]
+D --> F{"Async enabled?"}
+F --> |Yes| G["queue_order_processing"]
+F --> |No| H["Sync processing"]
+H --> I["page_count_for / analyze_* / rebuild_print_file"]
+G --> J["Celery process_order_task"]
+J --> I
+I --> K["Update processing_status + quote"]
+K --> L["201 Created"]
+```
+
+**Diagram sources**
+- [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
+- [tasks.py:1-25](file://backend/apps/orders/tasks.py#L1-L25)
+
+**Section sources**
+- [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
+- [views.py:517-567](file://backend/apps/orders/views.py#L517-L567)
+- [views.py:1555-1700](file://backend/apps/orders/views.py#L1555-L1700)
+- [test_estimate.py:62-95](file://backend/apps/orders/test_estimate.py#L62-L95)
+
+## Dependency Analysis
+The upload and processing components depend on:
+- Validators and storage helpers for safe ingestion.
+- Color analysis services for per-page mode detection.
+- Document preview utilities for text extraction.
+- Print preparation services for artifact resolution and print area labeling.
+- Celery tasks for background processing.
+- Serializers expose computed properties like selected pages and effective page modes.
+
+```mermaid
+graph LR
+Views["views.py"] --> Validation["validation.py"]
+Views --> Storage["storage.py"]
+Views --> ColorAnalysis["services/color_analysis.py"]
+Views --> Preview["document_preview.py"]
+Views --> PrintPrep["print_prep.py"]
+Views --> Tasks["tasks.py"]
+Models["models.py"] --> Serializers["serializers.py"]
+```
+
+**Diagram sources**
+- [views.py:1-75](file://backend/apps/orders/views.py#L1-L75)
+- [tasks.py:1-25](file://backend/apps/orders/tasks.py#L1-L25)
+- [models.py:284-463](file://backend/apps/orders/models.py#L284-L463)
+- [serializers.py:82-120](file://backend/apps/orders/serializers.py#L82-L120)
+
+**Section sources**
+- [views.py:1-75](file://backend/apps/orders/views.py#L1-L75)
+- [tasks.py:1-25](file://backend/apps/orders/tasks.py#L1-L25)
+- [models.py:284-463](file://backend/apps/orders/models.py#L284-L463)
+- [serializers.py:82-120](file://backend/apps/orders/serializers.py#L82-L120)
+
+## Performance Considerations
+- Page counting and color analysis can be expensive; estimate endpoint is rate-limited to prevent abuse.
+- Large PDFs are rendered at bounded DPI and pixel limits to avoid memory spikes.
+- Asynchronous processing offloads heavy work from request threads.
+- Caching of color analysis avoids recomputation when source bytes or document version are unchanged.
+- Print preparation selects optimal artifacts to minimize redundant conversions.
+
+[No sources needed since this section provides general guidance]
+
+## Troubleshooting Guide
+Common issues and resolutions:
+- Unsupported file type: Ensure the extension is in the allowed set; convert legacy Office formats to modern equivalents.
+- Oversized file: Reduce file size or adjust server limits; the estimate endpoint will reject oversized uploads consistently.
+- Corrupted file: Verify integrity; the pipeline returns a safe invalid_file error and does not persist partial data.
+- Reupload rejected: Confirm the order is in revision_requested; otherwise, the workflow blocks replacement.
+- Ownership verification: Use the tracking endpoint to establish guest access before reupload or resubmit.
+
+**Section sources**
+- [test_estimate.py:62-95](file://backend/apps/orders/test_estimate.py#L62-L95)
+- [test_revision_reupload.py:153-180](file://backend/apps/orders/test_revision_reupload.py#L153-L180)
+
+## Conclusion
+The file upload and processing pipeline enforces strict validation, performs robust multi-stage processing, and maintains a clear versioning and archival strategy. It balances synchronous responsiveness with asynchronous scalability, provides rich previews and color analysis, and surfaces actionable errors. The design ensures auditability and safety across customer revisions and administrative workflows.
+
+[No sources needed since this section summarizes without analyzing specific files]

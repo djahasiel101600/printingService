@@ -1,0 +1,1 @@
+Top-level orchestration of the PrintEasy print-shop platform, wiring a Django/DRF backend and a Vite/React frontend into a single Docker Compose stack behind Cloudflare.
