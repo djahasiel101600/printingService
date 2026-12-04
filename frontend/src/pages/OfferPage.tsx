@@ -4,6 +4,7 @@ import { ArrowRight, Sparkles } from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { AsyncBoundary } from "@/components/AsyncBoundary";
+import { PromotionCountdown } from "@/components/PromotionCountdown";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { captureAttribution } from "@/lib/attribution";
@@ -46,14 +47,28 @@ export default function OfferPage() {
       <AsyncBoundary isLoading={promotionQuery.isLoading} error={promotionQuery.error} onRetry={() => promotionQuery.refetch()}>
         {promotion && (
           <Card className="overflow-hidden border-primary/40 shadow-lg">
-            <div className="bg-primary px-6 py-10 text-primary-foreground sm:px-10">
+            <div className="brand-gradient px-6 py-10 text-primary-foreground sm:px-10">
               <p className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide"><Sparkles className="h-4 w-4" aria-hidden="true" /> Limited-time offer</p>
               <h1 className="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">{promotion.landing_title || promotion.name}</h1>
               <p className="mt-4 max-w-2xl whitespace-pre-line text-primary-foreground/90">{promotion.landing_message || promotion.description}</p>
-              {promotion.ends_at && <p className="mt-4 text-sm font-medium">Ends {new Date(promotion.ends_at).toLocaleString("en-PH")}</p>}
+              {/* Live offers tick down to their expiry; pre-launch ones tick up to
+                  their start. Renders nothing when there is no deadline. */}
+              <PromotionCountdown
+                variant="panel"
+                starts_at={promotion.starts_at}
+                ends_at={promotion.ends_at}
+                is_live={promotion.is_live}
+                className="mt-6"
+              />
             </div>
             <CardContent className="space-y-6 p-6 sm:p-10">
-              {!promotion.is_live && <p className="rounded-md bg-muted p-3 text-sm font-medium">This offer is no longer active.</p>}
+              {!promotion.is_live && (
+                <p className="rounded-xl bg-muted p-3 text-sm font-medium">
+                  {promotion.starts_at && Date.parse(promotion.starts_at) > Date.now()
+                    ? "This offer has not opened yet. Use the countdown above to see when it goes live."
+                    : "This offer is no longer active."}
+                </p>
+              )}
               {product && (
                 <div className="flex flex-col gap-5 rounded-xl border sm:flex-row sm:items-center">
                   {product.cover_image_url && <img src={product.cover_image_url} alt={`${product.name} cover photo`} className="h-44 w-full rounded-t-xl object-cover sm:h-32 sm:w-40 sm:rounded-l-xl sm:rounded-tr-none" />}

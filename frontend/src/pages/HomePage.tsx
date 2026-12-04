@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import { PromotionCountdown } from "@/components/PromotionCountdown";
 import { Button } from "@/components/ui/button";
 import { fetchAllCatalogueProducts } from "@/lib/catalogue";
 import { fetchActivePromotions } from "@/lib/promotions";
@@ -171,7 +172,15 @@ export default function HomePage() {
             <div>
               <p className="pill-gold w-fit">Limited-time offer</p>
               <h2 className="mt-2 text-xl font-extrabold text-white">{activePromotion.banner_text || activePromotion.landing_title || activePromotion.name}</h2>
-              {activePromotion.ends_at && <p className="mt-1 text-sm text-white/80">Ends {new Date(activePromotion.ends_at).toLocaleDateString("en-PH", { dateStyle: "long" })}</p>}
+              {/* Ticking urgency in place of the old static "Ends {date}" line; renders
+                  nothing when the offer has no expiry to count down to. */}
+              <PromotionCountdown
+                variant="compact"
+                starts_at={activePromotion.starts_at}
+                ends_at={activePromotion.ends_at}
+                is_live={activePromotion.is_live}
+                className="mt-2"
+              />
             </div>
           </div>
           <span className="flex shrink-0 items-center gap-2 text-sm font-semibold text-gold">See the offer <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" /></span>
