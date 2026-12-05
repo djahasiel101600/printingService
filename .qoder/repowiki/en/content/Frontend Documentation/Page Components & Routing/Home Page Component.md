@@ -15,10 +15,9 @@
 
 ## Update Summary
 **Changes Made**
-- Updated promotional banner integration to use the new PromotionCountdown component for live urgency indicators
-- Added detailed coverage of the PromotionCountdown component functionality and its integration with active promotions
-- Enhanced documentation of the dynamic deadline display system using starts_at, ends_at, and is_live fields
-- Updated component styling references to include brand-specific implementations with countdown integration
+- Updated product cover photo aspect ratio documentation to reflect correction from 16:9 to 4:3 for consistent display across homepage product listings
+- Enhanced coverage of image aspect ratio standards aligned with 1600x1200 upload dimensions
+- Added clarification on how the 4:3 aspect ratio ensures proper display of product cover images without cropping
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -63,17 +62,17 @@ K --> L["starts_at, ends_at, is_live"]
 - [HomePage.tsx:149-160](file://frontend/src/pages/HomePage.tsx#L149-L160)
 - [promotions.ts:45-48](file://frontend/src/lib/promotions.ts#L45-L48)
 - [catalogue.ts:79-89](file://frontend/src/lib/catalogue.ts#L79-L89)
-- [button.tsx:16-22](file://frontend/src/components/ui/button.tsx#L16-22)
+- [button.tsx:16-22](file://frontend/src/components/ui/button.tsx#L16-L22)
 - [PromotionCountdown.tsx:108-148](file://frontend/src/components/PromotionCountdown.tsx#L108-L148)
 
 **Section sources**
-- [HomePage.tsx:1-570](file://frontend/src/pages/HomePage.tsx#L1-L570)
+- [HomePage.tsx:1-580](file://frontend/src/pages/HomePage.tsx#L1-L580)
 
 ## Core Components
 - Promotional banner: Displays the first active promotion if available, linking to its offer page with brand gradient styling and a live countdown timer showing urgency based on promotion deadlines.
 - Hero section: Headline, description, primary and secondary CTAs, assurance list, and shop location text. Includes a decorative sample order slip with brand styling.
 - How it works: Four ordered steps with icons and descriptions; includes a sticky walkthrough video panel with brand gradient step indicators.
-- Catalogue services: Grid of product cards fetched via React Query, with featured highlighting, pricing, and quick-order links using brand shadows and borders.
+- Catalogue services: Grid of product cards fetched via React Query, with featured highlighting, pricing, and quick-order links using brand shadows and borders. **Updated** Product cover images now use 4:3 aspect ratio to match recommended 1600x1200 upload dimensions.
 - Visit the shop: Storefront image, owner/address details, "Open in Maps" link, and an embedded Google Map iframe.
 - Closing CTA: Final call to action to start an order with brand gradient background.
 
@@ -83,9 +82,10 @@ Key implementation highlights:
 - Accessibility is addressed through ARIA attributes, semantic elements, and descriptive titles.
 - Brand system integration provides consistent visual language across all components.
 - Live promotion countdowns provide real-time urgency indicators with automatic expiration handling.
+- **Updated** Consistent 4:3 aspect ratio for product cover images ensures proper display without cropping.
 
 **Section sources**
-- [HomePage.tsx:149-570](file://frontend/src/pages/HomePage.tsx#L149-L570)
+- [HomePage.tsx:149-580](file://frontend/src/pages/HomePage.tsx#L149-L580)
 
 ## Architecture Overview
 The HomePage orchestrates UI composition and data fetching. It consumes two external services:
@@ -151,7 +151,7 @@ Responsive behavior:
 **Updated** The hero section now uses the brand gradient system with `brand-gradient` class and includes gold accent typography for key messaging.
 
 **Section sources**
-- [HomePage.tsx:181-267](file://frontend/src/pages/HomePage.tsx#L181-L267)
+- [HomePage.tsx:181-276](file://frontend/src/pages/HomePage.tsx#L181-L276)
 
 ### Sample Order Slip Visualization
 - Renders a stylized paper stack with a tear line and a checklist of progress milestones.
@@ -160,7 +160,7 @@ Responsive behavior:
 - Applies brand card styling with shadow effects.
 
 **Section sources**
-- [HomePage.tsx:92-147](file://frontend/src/pages/HomePage.tsx#L92-L147)
+- [HomePage.tsx:92-148](file://frontend/src/pages/HomePage.tsx#L92-L148)
 
 ### How It Works Steps
 - Four steps: Upload files, Pay with QR Ph, Review by team, Printed and ready.
@@ -180,7 +180,7 @@ Accessibility:
 **Updated** Step indicators now use the brand gradient system for consistent visual hierarchy.
 
 **Section sources**
-- [HomePage.tsx:270-326](file://frontend/src/pages/HomePage.tsx#L270-L326)
+- [HomePage.tsx:278-334](file://frontend/src/pages/HomePage.tsx#L278-L334)
 
 ### Promotional Banner Integration with Live Countdown
 - Fetches active promotions via React Query.
@@ -203,7 +203,7 @@ Countdown functionality:
 **Updated** The promotional banner now incorporates the PromotionCountdown component for live urgency indicators, brand gradient styling, and gold accent colors for enhanced visual appeal.
 
 **Section sources**
-- [HomePage.tsx:149-188](file://frontend/src/pages/HomePage.tsx#L149-L188)
+- [HomePage.tsx:149-196](file://frontend/src/pages/HomePage.tsx#L149-L196)
 - [PromotionCountdown.tsx:108-148](file://frontend/src/components/PromotionCountdown.tsx#L108-L148)
 - [promotions.ts:45-48](file://frontend/src/lib/promotions.ts#L45-L48)
 
@@ -225,10 +225,10 @@ Accessibility:
 - Images have alt text
 - Featured badges and categories are labeled appropriately
 
-**Updated** Product cards now use brand shadows, borders, and hover effects for consistent visual treatment.
+**Updated** Product cards now use brand shadows, borders, and hover effects for consistent visual treatment. **Updated** Product cover images now use 4:3 aspect ratio (`aspect-[4/3]`) to match the recommended 1600x1200 upload dimensions, ensuring consistent display across homepage product listings without cropping. The aspect ratio is applied consistently with other pages in the application, providing uniform presentation of product imagery.
 
 **Section sources**
-- [HomePage.tsx:328-436](file://frontend/src/pages/HomePage.tsx#L328-L436)
+- [HomePage.tsx:336-446](file://frontend/src/pages/HomePage.tsx#L336-L446)
 - [catalogue.ts:79-89](file://frontend/src/lib/catalogue.ts#L79-L89)
 - [utils.ts:8-13](file://frontend/src/lib/utils.ts#L8-L13)
 
@@ -248,7 +248,7 @@ Accessibility:
 - External link includes sr-only text indicating new tab
 
 **Section sources**
-- [HomePage.tsx:438-540](file://frontend/src/pages/HomePage.tsx#L438-L540)
+- [HomePage.tsx:448-550](file://frontend/src/pages/HomePage.tsx#L448-L550)
 
 ### Closing Call-to-Action
 - Simple section encouraging users to start an order.
@@ -258,7 +258,7 @@ Accessibility:
 **Updated** The closing CTA now uses the brand gradient system with gold accent button styling.
 
 **Section sources**
-- [HomePage.tsx:542-567](file://frontend/src/pages/HomePage.tsx#L542-L567)
+- [HomePage.tsx:552-577](file://frontend/src/pages/HomePage.tsx#L552-L577)
 
 ## Brand System Integration
 
@@ -340,7 +340,7 @@ PD --> BRAND
 ```
 
 **Diagram sources**
-- [HomePage.tsx:1-22](file://frontend/src/pages/HomePage.tsx#L1-L22)
+- [HomePage.tsx:1-24](file://frontend/src/pages/HomePage.tsx#L1-L24)
 - [promotions.ts:45-48](file://frontend/src/lib/promotions.ts#L45-L48)
 - [catalogue.ts:79-89](file://frontend/src/lib/catalogue.ts#L79-L89)
 - [utils.ts:1-13](file://frontend/src/lib/utils.ts#L1-L13)
@@ -350,7 +350,7 @@ PD --> BRAND
 - [index.css:1-207](file://frontend/src/index.css#L1-L207)
 
 **Section sources**
-- [HomePage.tsx:1-22](file://frontend/src/pages/HomePage.tsx#L1-L22)
+- [HomePage.tsx:1-24](file://frontend/src/pages/HomePage.tsx#L1-L24)
 - [promotions.ts:1-124](file://frontend/src/lib/promotions.ts#L1-L124)
 - [catalogue.ts:1-162](file://frontend/src/lib/catalogue.ts#L1-L162)
 - [utils.ts:1-30](file://frontend/src/lib/utils.ts#L1-L30)
@@ -375,6 +375,9 @@ PD --> BRAND
   - PromotionCountdown uses memoized target resolution to prevent unnecessary re-renders
   - Timer intervals are properly cleaned up to prevent memory leaks
   - Urgency calculations are optimized with threshold-based updates
+- **Updated** Image optimization:
+  - Product cover images use 4:3 aspect ratio to prevent layout shifts and ensure consistent sizing
+  - Aspect ratio consistency reduces reflow during image loading
 - Brand system optimization:
   - CSS custom properties enable efficient theme switching
   - Reusable brand classes reduce CSS bloat
@@ -394,6 +397,10 @@ PD --> BRAND
 - Catalogue section missing:
   - Confirm /catalogue/products/ responds with results
   - Ensure pagination logic does not break due to unexpected response shape
+- **Updated** Product images displaying incorrectly:
+  - Verify product cover images are uploaded in 1600x1200 dimensions to match 4:3 aspect ratio
+  - Check that images are not being stretched or distorted due to incorrect aspect ratio
+  - Ensure object-cover CSS property is applied to maintain proper image scaling
 - Map not displaying:
   - Validate lat/lng constants and generated embed URL
   - Check browser console for blocked mixed content or CORS issues
@@ -411,9 +418,10 @@ PD --> BRAND
 - [PromotionCountdown.tsx:108-148](file://frontend/src/components/PromotionCountdown.tsx#L108-L148)
 - [HomePage.tsx:301-313](file://frontend/src/pages/HomePage.tsx#L301-L313)
 - [HomePage.tsx:515-525](file://frontend/src/pages/HomePage.tsx#L515-L525)
+- [HomePage.tsx:377-394](file://frontend/src/pages/HomePage.tsx#L377-L394)
 - [index.css:6-54](file://frontend/src/index.css#L6-L54)
 
 ## Conclusion
-The HomePage component delivers a cohesive, accessible, and responsive landing experience with a comprehensive brand system integration. It integrates live promotions and catalogue data through React Query, showcases the ordering process with clear steps and a walkthrough video, and provides practical shop location information with both an image and an embedded map. The component now features a sophisticated brand system with royal blue gradients, gold accents, and consistent design tokens that create a professional and recognizable visual identity. The codebase leverages Tailwind CSS, CSS custom properties, and semantic tokens for consistent theming while maintaining strong accessibility practices throughout. The addition of the PromotionCountdown component provides dynamic, real-time urgency indicators for active promotions, enhancing user engagement through live countdown functionality that automatically handles expiration states and provides accessible announcements. The brand system ensures visual consistency across all components while providing flexibility for future design updates.
+The HomePage component delivers a cohesive, accessible, and responsive landing experience with a comprehensive brand system integration. It integrates live promotions and catalogue data through React Query, showcases the ordering process with clear steps and a walkthrough video, and provides practical shop location information with both an image and an embedded map. The component now features a sophisticated brand system with royal blue gradients, gold accents, and consistent design tokens that create a professional and recognizable visual identity. The codebase leverages Tailwind CSS, CSS custom properties, and semantic tokens for consistent theming while maintaining strong accessibility practices throughout. The addition of the PromotionCountdown component provides dynamic, real-time urgency indicators for active promotions, enhancing user engagement through live countdown functionality that automatically handles expiration states and provides accessible announcements. **Updated** The consistent 4:3 aspect ratio for product cover images ensures proper display without cropping, aligning with recommended 1600x1200 upload dimensions and providing uniform presentation across all product listings. The brand system ensures visual consistency across all components while providing flexibility for future design updates.
 
 [No sources needed since this section summarizes without analyzing specific files]

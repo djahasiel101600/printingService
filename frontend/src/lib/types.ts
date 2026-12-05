@@ -503,6 +503,8 @@ export interface PromotionRedemption {
   customer_email: string;
   status: "reserved" | "redeemed" | "released";
   discount_amount: number;
+  /** Pieces handed away by this claim; the Buy 1 Take 1 per-customer budget is spent in these. */
+  free_units: number;
   reserved_at: string;
   redeemed_at: string | null;
   released_at: string | null;

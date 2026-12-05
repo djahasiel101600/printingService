@@ -103,6 +103,97 @@ def _active_redemptions(promotion: Promotion, *, order=None):
     return rows
 
 
+def _customer_scope(*, user=None, email: str = "") -> Q:
+    """Redemptions belonging to this shopper: by account, or by the address they gave.
+
+    A guest and a signed-in customer are the same person as far as an offer's limits
+    go when both orders carry the same contact address, so identity matches the email
+    case-insensitively and the account id alongside it.
+    """
+    identity = Q(customer_email__iexact=email) if email else Q(pk__in=[])
+    if user is not None and getattr(user, "is_authenticated", False):
+        identity |= Q(customer=user)
+    return identity
+
+
+def b1t1_free_units_used(promotion: Promotion, *, user=None, customer_email: str = "", order=None) -> int:
+    """Free pieces this customer already earned from ``promotion`` and still keeps.
+
+    A released claim drops out of the tally, so cancelling an order hands its free
+    pieces back to the customer's budget.
+    """
+    rows = _active_redemptions(promotion, order=order).filter(
+        _customer_scope(user=user, email=_customer_email(user, customer_email)),
+    )
+    return rows.aggregate(total=Sum("free_units"))["total"] or 0
+
+
+def b1t1_free_unit_allowance(promotion: Promotion, *, user=None, customer_email: str = "", order=None):
+    """Free pieces the customer may still earn, or ``None`` when the offer is unlimited.
+
+    ``per_customer_limit`` is written in claims, but one Buy 1 Take 1 claim can hand
+    out several pieces at once, so the same number doubles as the piece budget: a
+    "1 per customer" offer gives one free piece in total, not one per order however
+    many pieces the customer buys in it.
+    """
+    if not promotion.per_customer_limit:
+        return None
+    used = b1t1_free_units_used(
+        promotion, user=user, customer_email=customer_email, order=order,
+    )
+    return max(0, int(promotion.per_customer_limit) - used)
+
+
+def _b1t1_paid_quantity(*, order=None, paid_quantity=None):
+    """Pieces the customer asked to buy, or ``None`` when nobody can say.
+
+    The quote and order views know it directly, and a stored order keeps it in
+    ``product_paid_quantity``. A caller holding only a finished basket gets ``None``
+    and falls back to the basket's own half, which is how historical orders and raw
+    quantity quotes are priced.
+    """
+    if paid_quantity is not None:
+        try:
+            return max(0, int(paid_quantity))
+        except (TypeError, ValueError):
+            return None
+    stored = getattr(order, "product_paid_quantity", None) if order is not None else None
+    return None if stored is None else max(0, int(stored))
+
+
+def _b1t1_shortfall(threshold: int, pieces: int) -> PromotionError:
+    """Raised when too few pieces were bought for even one free block."""
+    missing = (threshold - pieces) if pieces < threshold else (threshold * 2 - pieces)
+    return PromotionError(
+        "quantity_not_eligible",
+        f"Buy {threshold} to get {threshold} free — add {missing} more "
+        f"{'piece' if missing == 1 else 'pieces'} to unlock the free ones.",
+    )
+
+
+def _budget_spent() -> PromotionError:
+    """Raised when the customer's remaining free-piece allowance is already gone."""
+    return PromotionError(
+        "already_redeemed", "You have already used the free pieces this offer allows.",
+    )
+
+
+def _frozen_b1t1_bonus(order):
+    """Gift already reserved on an existing claim, so re-checking cannot re-price it.
+
+    An order that was confirmed already promised the customer a number of free
+    pieces. Running the budget again during re-verification would shrink or grow
+    that gift merely because the allowance or the product caps moved since.
+    """
+    if order is None:
+        return None
+    row = OrderPromotion.objects.filter(order=order).first()
+    if row is None or row.benefit_type_snapshot != Promotion.BenefitType.BUY1TAKE1:
+        return None
+    units = (row.snapshot or {}).get("b1t1_free_units")
+    return None if units is None else max(0, int(units))
+
+
 def _product_for(*, order=None, product=None):
     if product is not None:
         return product
@@ -140,24 +231,32 @@ def _gift_piece_centavos(promotion: Promotion, order, product) -> int:
     return _unit_price_centavos(order, product)
 
 
-def _gift_units(promotion: Promotion, quantity: int) -> int:
+def _gift_units(promotion: Promotion, quantity: int, *, b1t1_bonus=None) -> int:
     """Pieces the quantity-based benefits hand out for a basket of ``quantity``.
 
     For Buy 1 Take 1 ``quantity`` is the *delivered* count — the bought pieces plus
     the free ones the views add through :func:`resolve_b1t1_delivered_quantity` —
-    so exactly half of the basket is given away.
+    so exactly half of the basket is given away. When the caller can say how many
+    pieces were bought, ``b1t1_bonus`` is that gift and it wins: a spent
+    per-customer budget or a product cap can leave fewer free pieces than the
+    shape of the basket would suggest.
     """
     if promotion.benefit_type == Promotion.BenefitType.BUY1TAKE1:
+        if b1t1_bonus is not None:
+            return max(0, int(b1t1_bonus))
         return promotion.b1t1_free_units(quantity)
     return int(promotion.free_quantity or 0)
 
 
-def _gift_centavos(promotion: Promotion, order, product, quantity: int) -> int:
-    return _gift_units(promotion, quantity) * _gift_piece_centavos(promotion, order, product)
+def _gift_centavos(promotion: Promotion, order, product, quantity: int, *, b1t1_bonus=None) -> int:
+    return _gift_units(promotion, quantity, b1t1_bonus=b1t1_bonus) * _gift_piece_centavos(
+        promotion, order, product,
+    )
 
 
 def _budget_hold(
     promotion: Promotion, order: Order, *, product=None, quantity: int | None = None,
+    b1t1_bonus=None,
 ) -> int:
     if promotion.budget_amount is None:
         return 0
@@ -167,7 +266,10 @@ def _budget_hold(
         return min(promotion.value, promotion.budget_amount)
     product = _product_for(order=order, product=product)
     quantity = _quantity_for(order=order, product_quantity=quantity)
-    return min(_gift_centavos(promotion, order, product, quantity), promotion.budget_amount)
+    return min(
+        _gift_centavos(promotion, order, product, quantity, b1t1_bonus=b1t1_bonus),
+        promotion.budget_amount,
+    )
 
 
 def _evaluate_locked(
@@ -180,6 +282,7 @@ def _evaluate_locked(
     gross_subtotal: int | None,
     product=None,
     product_quantity=None,
+    paid_quantity=None,
     existing=False,
 ) -> PromotionEvaluation:
     now = timezone.now()
@@ -208,6 +311,7 @@ def _evaluate_locked(
             raise PromotionError("product_not_eligible", "This offer applies only to the featured free product.")
         if quantity < promotion.free_quantity:
             raise PromotionError("quantity_not_eligible", "Add the qualifying quantity to use this offer.")
+    b1t1_bonus = None
     if promotion.benefit_type == Promotion.BenefitType.BUY1TAKE1:
         # The gift is a per-piece one, so it needs a catalogue piece to price.
         if product is None:
@@ -215,15 +319,52 @@ def _evaluate_locked(
                 "product_not_eligible", "This offer applies to catalogue products priced per piece.",
             )
         threshold = max(1, promotion.b1t1_quantity_threshold or 1)
-        if quantity < threshold * 2:
-            # Nothing can be given away below one block. The shortfall is counted in
-            # bought pieces because that is the number the customer types in.
-            missing = (threshold - quantity) if quantity < threshold else (threshold * 2 - quantity)
-            raise PromotionError(
-                "quantity_not_eligible",
-                f"Buy {threshold} to get {threshold} free — add {missing} more "
-                f"{'piece' if missing == 1 else 'pieces'} to unlock the free ones.",
-            )
+        allowance = None
+        # A claim that already exists keeps the gift it was reserved with, so
+        # re-verification cannot re-price it as the allowance or the caps move.
+        b1t1_bonus = _frozen_b1t1_bonus(order) if existing else None
+        # An offer gifting a *different* product prices that product instead of
+        # printing extras, so its basket was never grown to hold the gift.
+        alternate = bool(promotion.free_product_id and promotion.free_product_id != product.pk)
+        if alternate:
+            if quantity < threshold * 2:
+                raise _b1t1_shortfall(threshold, quantity)
+            if b1t1_bonus is None:
+                allowance = b1t1_free_unit_allowance(
+                    promotion, user=user, customer_email=customer_email, order=order,
+                )
+                earned = promotion.b1t1_free_units(quantity)
+                b1t1_bonus = earned if allowance is None else min(earned, allowance)
+                if b1t1_bonus <= 0:
+                    raise _budget_spent()
+        else:
+            paid = _b1t1_paid_quantity(order=order, paid_quantity=paid_quantity)
+            if paid is None:
+                # Nothing can be given away below one block, and only the delivered
+                # basket is known, so half of that basket is the gift.
+                if quantity < threshold * 2:
+                    raise _b1t1_shortfall(threshold, quantity)
+            else:
+                if b1t1_bonus is None:
+                    if promotion.b1t1_earned_free_units(paid) <= 0:
+                        # Short of one block, counted in the number the customer typed.
+                        raise _b1t1_shortfall(threshold, paid)
+                    allowance = b1t1_free_unit_allowance(
+                        promotion, user=user, customer_email=customer_email, order=order,
+                    )
+                    b1t1_bonus = promotion.b1t1_bonus_units(
+                        paid, max_quantity=product.max_quantity, allowance=allowance,
+                    )
+                # A claim can never discount more pieces than the basket actually
+                # holds, and never one the customer is paying for.
+                b1t1_bonus = min(b1t1_bonus, max(0, quantity - paid))
+                if b1t1_bonus <= 0:
+                    if allowance == 0:
+                        raise _budget_spent()
+                    raise PromotionError(
+                        "quantity_not_eligible",
+                        "This product's maximum quantity leaves no room for the free pieces.",
+                    )
     if promotion.min_quantity > 1 and quantity < promotion.min_quantity:
         raise PromotionError("quantity_not_eligible", "The order does not meet the minimum quantity.")
     if gross_subtotal is not None and gross_subtotal < promotion.min_spend:
@@ -234,9 +375,7 @@ def _evaluate_locked(
         active = _active_redemptions(promotion, order=order)
         if promotion.total_redemption_limit is not None and active.count() >= promotion.total_redemption_limit:
             raise PromotionError("promotion_exhausted", "This promotion has reached its redemption limit.")
-        identity = Q(customer_email__iexact=email) if email else Q(pk__in=[])
-        if user is not None and getattr(user, "is_authenticated", False):
-            identity |= Q(customer=user)
+        identity = _customer_scope(user=user, email=email)
         if promotion.per_customer_limit and active.filter(identity).count() >= promotion.per_customer_limit:
             raise PromotionError("already_redeemed", "You have already used this promotion.")
         if code is not None and code.max_redemptions is not None:
@@ -248,7 +387,7 @@ def _evaluate_locked(
 
     if gross_subtotal is None:
         discount = 0
-        hold = _budget_hold(promotion, order, product=product, quantity=quantity)
+        hold = _budget_hold(promotion, order, product=product, quantity=quantity, b1t1_bonus=b1t1_bonus)
     else:
         gross_subtotal = max(0, int(gross_subtotal))
         if promotion.benefit_type == Promotion.BenefitType.PERCENTAGE:
@@ -256,7 +395,7 @@ def _evaluate_locked(
         elif promotion.benefit_type == Promotion.BenefitType.FIXED_AMOUNT:
             discount = promotion.value
         else:
-            discount = _gift_centavos(promotion, order, product, quantity)
+            discount = _gift_centavos(promotion, order, product, quantity, b1t1_bonus=b1t1_bonus)
         discount = min(discount, gross_subtotal)
         hold = discount
 
@@ -274,7 +413,9 @@ def _evaluate_locked(
         "free_quantity": promotion.free_quantity,
         "b1t1_quantity_threshold": promotion.b1t1_quantity_threshold,
         # Frozen so the historical quote line can still name how many pieces were free.
-        "b1t1_free_units": promotion.b1t1_free_units(quantity),
+        "b1t1_free_units": (
+            b1t1_bonus if b1t1_bonus is not None else promotion.b1t1_free_units(quantity)
+        ),
         "eligible_product_id": promotion.eligible_product_id,
         "eligible_category": promotion.eligible_category,
         "min_spend": promotion.min_spend,
@@ -294,6 +435,7 @@ def evaluate_promotion(
     gross_subtotal=0,
     product=None,
     product_quantity=None,
+    paid_quantity=None,
 ):
     if identifier in (None, "") and not code:
         return None
@@ -307,6 +449,7 @@ def evaluate_promotion(
         gross_subtotal=gross_subtotal,
         product=product,
         product_quantity=product_quantity,
+        paid_quantity=paid_quantity,
     )
 
 
@@ -331,8 +474,15 @@ def resolve_b1t1_delivered_quantity(
 
     The bonus is only applied when a trial evaluation of the grown basket passes,
     so an order can never end up inflated for a discount the promotion cannot give
-    (inactive, budget spent, code required). Failures are deliberately silent here
+    (inactive, budget spent, code required). The customer's remaining free-piece
+    budget is part of that answer, so a "1 per customer" offer grows by one piece
+    however large the typed quantity is. Failures are deliberately silent here
     because ``evaluate_promotion`` runs next on the same input and reports them.
+
+    This allowance is read without holding the promotion's row lock, unlike the one
+    inside :func:`reserve_order_promotion`. Two orders placed at the same moment can
+    therefore both grow their basket, and the reservation then rejects whichever one
+    cannot be honoured instead of quietly discounting a piece nobody paid for.
     """
     try:
         paid = int(paid_quantity)
@@ -348,7 +498,13 @@ def resolve_b1t1_delivered_quantity(
         return paid
     if promotion.free_product_id and promotion.free_product_id != product.pk:
         return paid
-    delivered = promotion.b1t1_delivered_quantity(paid, max_quantity=product.max_quantity)
+    delivered = promotion.b1t1_delivered_quantity(
+        paid,
+        max_quantity=product.max_quantity,
+        allowance=b1t1_free_unit_allowance(
+            promotion, user=user, customer_email=customer_email,
+        ),
+    )
     if delivered <= paid:
         return paid
     try:
@@ -360,6 +516,7 @@ def resolve_b1t1_delivered_quantity(
             gross_subtotal=delivered * int(product.price),
             product=product,
             product_quantity=delivered,
+            paid_quantity=paid,
         )
     except PromotionError:
         return paid
@@ -410,6 +567,7 @@ def reserve_order_promotion(order: Order, *, gross_subtotal: int | None = None):
             gross_subtotal=gross_subtotal,
             existing=redemption is not None,
         )
+        gifted = int(evaluation.snapshot.get("b1t1_free_units") or 0)
         if redemption is None:
             redemption = PromotionRedemption.objects.create(
                 promotion=promotion,
@@ -419,6 +577,7 @@ def reserve_order_promotion(order: Order, *, gross_subtotal: int | None = None):
                 customer_email=_customer_email(locked.user, locked.contact_email),
                 status=PromotionRedemption.Status.RESERVED,
                 discount_amount=evaluation.discount_amount,
+                free_units=gifted,
                 reserved_budget_amount=evaluation.budget_hold,
             )
             record_event(
@@ -429,11 +588,12 @@ def reserve_order_promotion(order: Order, *, gross_subtotal: int | None = None):
             )
         else:
             redemption.discount_amount = evaluation.discount_amount
+            redemption.free_units = gifted
             redemption.reserved_budget_amount = max(
                 redemption.reserved_budget_amount,
                 evaluation.budget_hold,
             ) if evaluation.discount_amount else redemption.reserved_budget_amount
-            redemption.save(update_fields=["discount_amount", "reserved_budget_amount"])
+            redemption.save(update_fields=["discount_amount", "free_units", "reserved_budget_amount"])
         _write_snapshot(locked, evaluation)
         locked.refresh_from_db()
         return redemption

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 
+import BrandLogo from "@/components/BrandLogo";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -361,6 +362,9 @@ export default function AdminSettingsPage() {
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-6">
           <div className="print-poster rounded-lg border bg-white p-5 text-black">
+            {/* The poster hangs by the counter, so it carries the shop's face.
+                White paper needs no plate; `block mx-auto` centres the artwork. */}
+            <BrandLogo variant="lockup" height={52} className="mx-auto mb-4 block w-fit" />
             <QRCodeSVG value={`${window.location.origin}/q`} size={180} marginSize={2} />
             <p className="mt-3 text-center text-lg font-bold tracking-wide text-black">
               Scan to print

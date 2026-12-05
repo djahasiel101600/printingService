@@ -98,6 +98,12 @@ class Order(models.Model):
     product_min_quantity_snapshot = models.PositiveSmallIntegerField(null=True, blank=True)
     product_max_quantity_snapshot = models.PositiveSmallIntegerField(null=True, blank=True)
     product_quantity = models.PositiveSmallIntegerField(null=True, blank=True)
+    # Pieces the customer paid for. A Buy 1 Take 1 order prints more than that, so
+    # ``product_quantity`` keeps the delivered count and this keeps the number they
+    # typed in; the difference is the gift. Every catalogue order records it, so the
+    # giveaway can be capped per customer, and only orders from before it existed or
+    # custom uploads leave it null.
+    product_paid_quantity = models.PositiveSmallIntegerField(null=True, blank=True)
 
     promotion_request = models.ForeignKey(
         "promotions.Promotion", null=True, blank=True, on_delete=models.SET_NULL,
@@ -150,6 +156,13 @@ class Order(models.Model):
     @property
     def order_mode(self) -> str:
         return "catalogue" if self.catalogue_product_id else "custom"
+
+    @property
+    def product_bonus_quantity(self) -> int:
+        """Gifted pieces inside this order, 0 when nothing was given away."""
+        if self.product_quantity is None or self.product_paid_quantity is None:
+            return 0
+        return max(0, self.product_quantity - self.product_paid_quantity)
 
     @property
     def balance_due(self) -> int:

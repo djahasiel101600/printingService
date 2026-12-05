@@ -54,7 +54,14 @@ class Promotion(models.Model):
     ends_at = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.DRAFT)
     total_redemption_limit = models.PositiveIntegerField(null=True, blank=True)
-    per_customer_limit = models.PositiveIntegerField(default=1)
+    per_customer_limit = models.PositiveIntegerField(
+        default=1,
+        help_text=(
+            "Orders one customer may claim for this offer; 0 means unlimited. For Buy 1 "
+            "Take 1 it also caps the free pieces themselves, so a limit of 2 gives away "
+            "at most 2 pieces however many the customer buys in one order or several."
+        ),
+    )
     budget_amount = models.PositiveIntegerField(null=True, blank=True, help_text="Centavos.")
     requires_code = models.BooleanField(default=False)
     requires_email_verified = models.BooleanField(default=False)
@@ -125,18 +132,31 @@ class Promotion(models.Model):
         paid = max(0, int(paid_quantity))
         return (paid // threshold) * threshold
 
-    def b1t1_delivered_quantity(self, paid_quantity: int, *, max_quantity=None) -> int:
-        """Pieces the shop must produce for ``paid_quantity`` bought ones.
+    def b1t1_bonus_units(self, paid_quantity: int, *, max_quantity=None, allowance=None) -> int:
+        """Gifted pieces an order actually gets, after every cap that applies.
 
-        ``max_quantity`` clamps the giveaway so a product's own upper bound still
-        holds once the free pieces are added; the customer never loses the pieces
-        they paid for, only the extra ones that would not fit.
+        ``allowance`` is the free-unit budget left to that customer. It bounds the
+        giveaway on its own, independently of how many pieces they bought, so a
+        "1 per customer" offer cannot be turned into five free prints by typing a
+        larger quantity. Passing ``None`` leaves the offer uncapped.
         """
         paid = max(0, int(paid_quantity))
         bonus = self.b1t1_earned_free_units(paid)
+        if allowance is not None:
+            bonus = min(bonus, max(0, int(allowance)))
         if max_quantity is not None:
             bonus = max(0, min(bonus, int(max_quantity) - paid))
-        return paid + bonus
+        return max(0, bonus)
+
+    def b1t1_delivered_quantity(self, paid_quantity: int, *, max_quantity=None, allowance=None) -> int:
+        """Pieces the shop must produce for ``paid_quantity`` bought ones.
+
+        ``max_quantity`` clamps the giveaway so a product's own upper bound still
+        holds once the free pieces are added, and ``allowance`` clamps it to what
+        the customer has left; neither ever removes a piece they paid for.
+        """
+        paid = max(0, int(paid_quantity))
+        return paid + self.b1t1_bonus_units(paid, max_quantity=max_quantity, allowance=allowance)
 
     def b1t1_free_units(self, quantity: int) -> int:
         """Free pieces inside a delivered basket of ``quantity`` pieces.
@@ -213,6 +233,10 @@ class PromotionRedemption(models.Model):
     customer_email = models.EmailField(blank=True)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.RESERVED)
     discount_amount = models.PositiveIntegerField(default=0)
+    # Pieces handed away by this claim. The per-customer Buy 1 Take 1 budget is spent
+    # in pieces, not in orders, so the number has to survive on the row that carries
+    # the status: releasing a claim has to give the very same pieces back.
+    free_units = models.PositiveIntegerField(default=0)
     reserved_budget_amount = models.PositiveIntegerField(default=0)
     reserved_at = models.DateTimeField(default=timezone.now)
     redeemed_at = models.DateTimeField(null=True, blank=True)

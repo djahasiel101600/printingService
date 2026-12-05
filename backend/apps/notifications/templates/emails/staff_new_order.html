@@ -1,0 +1,24 @@
+{% extends "emails/base.html" %}
+{% block content %}
+<p style="margin:0 0 16px;color:#374151;font-size:15px;">Hi {{ staff_name }},</p>
+<p style="margin:0 0 20px;color:#374151;font-size:15px;line-height:1.5;">A new order was just placed on PrintEasy.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;background:#eff6ff;border-radius:10px;">
+  <tr><td style="padding:16px 18px;">
+    <p style="margin:0 0 4px;color:#1e40af;font-size:12px;letter-spacing:.06em;text-transform:uppercase;">Tracking ID</p>
+    <p style="margin:0;color:#1e3a8a;font-size:26px;font-weight:700;letter-spacing:.04em;">{{ tracking_id }}</p>
+    <p style="margin:8px 0 0;color:#1e40af;font-size:13px;">{{ client_name }} &middot; {{ placed_at }}</p>
+  </td></tr>
+</table>
+<table style="margin:0 0 24px;border-collapse:collapse;font-size:14px;color:#374151;">
+  <tr><td style="padding:4px 12px 4px 0;color:#6b7280;">Customer</td><td style="padding:4px 0;">{{ client_name }}</td></tr>
+  <tr><td style="padding:4px 12px 4px 0;color:#6b7280;">Product</td><td style="padding:4px 0;">{{ product }}</td></tr>
+  <tr><td style="padding:4px 12px 4px 0;color:#6b7280;">Quantity</td><td style="padding:4px 0;">{% if quantity %}{{ quantity }} {{ unit_label }}{% if bonus_quantity %} (includes {{ bonus_quantity }} free){% endif %}{% else %}{{ file_count }} file(s){% endif %}</td></tr>
+  <tr><td style="padding:4px 12px 4px 0;color:#6b7280;">Files</td><td style="padding:4px 0;">{{ file_count }}</td></tr>
+  <tr><td style="padding:4px 12px 4px 0;color:#6b7280;">Order total</td><td style="padding:4px 0;font-weight:700;">PHP {{ amount }}</td></tr>
+  <tr><td style="padding:4px 12px 4px 0;color:#6b7280;">Balance due</td><td style="padding:4px 0;">PHP {{ balance_due }}</td></tr>
+  <tr><td style="padding:4px 12px 4px 0;color:#6b7280;">Status</td><td style="padding:4px 0;">{{ status_display }}</td></tr>
+</table>
+{% if note %}<p style="margin:0 0 20px;padding:12px 14px;background:#fffbeb;border-radius:8px;color:#92400e;font-size:14px;line-height:1.5;">{{ note }}</p>{% endif %}
+<p style="margin:0;"><a href="{{ review_url }}" style="color:#2563eb;font-weight:600;">Open the review queue</a></p>
+<p style="margin:24px 0 0;color:#9ca3af;font-size:12px;">&mdash; PrintEasy staff alert</p>
+{% endblock %}

@@ -8,7 +8,6 @@ import {
   ContactRound,
   Store,
   FilePlus2,
-  FileText,
   Gift,
   LayoutGrid,
   LogOut,
@@ -24,6 +23,8 @@ import type { LucideIcon } from "lucide-react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { useAuth } from "@/components/auth";
+import BrandLogo from "@/components/BrandLogo";
+import NotificationBell from "@/components/NotificationBell";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -553,12 +554,8 @@ export default function AppShell() {
                     onClick={closeDrawer}
                     className="flex items-center gap-2.5 rounded-md text-lg font-extrabold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <span
-                      aria-hidden="true"
-                      className="flex h-8 w-8 items-center justify-center rounded-pill bg-primary text-primary-foreground"
-                    >
-                      <FileText className="h-4 w-4" />
-                    </span>
+                    {/* The drawer panel is pale, so the artwork needs no plate. */}
+                    <BrandLogo variant="mark" height={26} label="" className="shrink-0" />
                     <span>
                       Print<span className="text-primary">Easy</span>
                     </span>
@@ -658,12 +655,9 @@ export default function AppShell() {
             to="/"
             className="flex shrink-0 items-center gap-2 rounded-pill pr-2 text-base font-extrabold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
           >
-            <span
-              aria-hidden="true"
-              className="flex h-7 w-7 items-center justify-center rounded-pill bg-white/15 ring-1 ring-white/25"
-            >
-              <FileText className="h-4 w-4" />
-            </span>
+            {/* Navy ink on the blue band would vanish, hence the white plate. The
+                wordmark stays as text because a lockup this short is unreadable. */}
+            <BrandLogo variant="mark" tone="on-brand" height={24} label="" className="shrink-0" />
             <span>
               Print<span className="text-gold">Easy</span>
             </span>
@@ -679,7 +673,11 @@ export default function AppShell() {
 
           <div className="ml-auto flex items-center gap-2">
             {user ? (
-              <UserMenu user={user} logout={logout} />
+              <>
+                {/* New-order alerts, beside the account that receives them. */}
+                {user.can_review_orders && <NotificationBell />}
+                <UserMenu user={user} logout={logout} />
+              </>
             ) : (
               // On phones, auth lives in the drawer; the bar stays uncluttered.
               <AuthButtons className="hidden md:flex" />

@@ -181,3 +181,23 @@ describe("AppShell mobile navigation", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });
+
+/**
+ * The header band is the one surface visitors see on every page, and the shop's
+ * artwork is navy ink on a transparent ground: unsurfaced, it vanishes into the
+ * blue. The logo must reach that band on a plate.
+ */
+describe("AppShell branding", () => {
+  it("shows the shop's logo in the header, plated against the blue band", () => {
+    renderShell();
+
+    // The written wordmark is split across two spans, so the name it computes
+    // is "Print Easy" rather than the single word a reader sees.
+    const brand = screen.getByRole("link", { name: /print\s*easy/i });
+    const logo = brand.querySelector("img");
+    expect(logo).toHaveAttribute("src", "/brand/logo-mark.png");
+    expect(logo?.parentElement).toHaveClass("bg-white");
+    // The written wordmark carries the name, so the artwork stays decorative.
+    expect(logo).toHaveAttribute("alt", "");
+  });
+});

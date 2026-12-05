@@ -1,0 +1,18 @@
+Hi {{ staff_name }},
+
+A new order was just placed on PrintEasy.
+
+TRACKING ID: {{ tracking_id }}
+Customer:    {{ client_name }}
+Product:     {{ product }}
+Quantity:    {% if quantity %}{{ quantity }} {{ unit_label }}{% if bonus_quantity %} (includes {{ bonus_quantity }} free){% endif %}{% else %}{{ file_count }} file(s){% endif %}
+Order total: PHP {{ amount }}
+Balance due: PHP {{ balance_due }}
+Files:       {{ file_count }}
+Status:      {{ status_display }}
+Placed:      {{ placed_at }}{% if note %}
+Note:        {{ note }}{% endif %}
+
+Open the review queue: {{ review_url }}
+
+— PrintEasy staff alert

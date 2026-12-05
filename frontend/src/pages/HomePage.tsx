@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import BrandLogo from "@/components/BrandLogo";
 import { PromotionBenefitBadge } from "@/components/PromotionBenefitBadge";
 import { PromotionCountdown } from "@/components/PromotionCountdown";
 import { Button } from "@/components/ui/button";
@@ -213,6 +214,9 @@ export default function HomePage() {
 
         <div className="relative z-10 grid items-center gap-12 lg:grid-cols-[1.1fr_0.9fr]">
           <div>
+            {/* The shop's own artwork, signed on the band like the flyer. It sits
+                on a white plate because navy ink is unreadable on this gradient. */}
+            <BrandLogo variant="lockup" tone="on-brand" height={56} className="mb-8 w-fit" />
             <h1
               id="hero-title"
               className="max-w-2xl text-balance text-4xl font-extrabold tracking-tight text-white sm:text-6xl sm:leading-[1.05]"

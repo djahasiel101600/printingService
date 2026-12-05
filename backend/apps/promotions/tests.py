@@ -25,12 +25,14 @@ from apps.promotions.models import (
 )
 from apps.promotions.services import (
     PromotionError,
+    b1t1_free_unit_allowance,
     evaluate_promotion,
     finalize_order_promotion,
     mark_order_promotion_redeemed,
     promotion_line,
     release_order_promotion,
     reserve_order_promotion,
+    resolve_b1t1_delivered_quantity,
 )
 
 User = get_user_model()
@@ -630,11 +632,35 @@ class Buy1Take1Tests(PromotionTestCase):
         values.update(overrides)
         return self.promotion(**values)
 
-    def quantity_order(self, promotion, quantity):
-        order = self.order(promotion=promotion, user=self.customer)
+    def quantity_order(self, promotion, quantity, paid=None, *, user=None):
+        """An order holding a delivered basket of ``quantity``, bought ``paid`` pieces.
+
+        ``paid`` is left null by default so a test can reproduce the historical
+        shape, where only the finished basket was stored and half of it is the gift.
+        """
+        order = self.order(promotion=promotion, user=user or self.customer)
         order.product_quantity = quantity
-        order.save(update_fields=["product_quantity"])
+        order.product_paid_quantity = paid
+        order.save(update_fields=["product_quantity", "product_paid_quantity"])
         return order
+
+    def reserved(self, promotion, paid, *, user=None):
+        """Reserve ``promotion`` for an order that bought ``paid`` pieces.
+
+        Walks the same path the views do: grow the basket to the delivered count,
+        store both numbers, then let the reservation price it and record the pieces
+        it handed away. Returns the order alongside its redemption row.
+        """
+        user = user or self.customer
+        delivered = resolve_b1t1_delivered_quantity(
+            identifier=promotion.slug,
+            product=self.product,
+            paid_quantity=paid,
+            user=user,
+        )
+        order = self.quantity_order(promotion, delivered, paid, user=user)
+        redemption = reserve_order_promotion(order, gross_subtotal=delivered * self.product.price)
+        return order, redemption
 
     # -- the free-unit rule ----------------------------------------------------
 
@@ -694,6 +720,35 @@ class Buy1Take1Tests(PromotionTestCase):
                 with self.subTest(threshold=threshold, paid=paid):
                     self.assertEqual(promotion.b1t1_free_units(delivered), promotion.b1t1_earned_free_units(paid))
 
+    def test_allowance_bounds_the_gift_whatever_the_quantity(self):
+        # The piece budget stands on its own: one piece left means one piece given,
+        # whether the customer bought one or ten.
+        promotion = self.b1t1()
+        self.assertEqual(
+            [promotion.b1t1_bonus_units(paid, allowance=1) for paid in (1, 2, 5, 10)],
+            [1, 1, 1, 1],
+        )
+        self.assertEqual(
+            [promotion.b1t1_delivered_quantity(paid, allowance=1) for paid in (1, 2, 5, 10)],
+            [2, 3, 6, 11],
+        )
+        # A budget large enough for the blocks stops at the blocks, and an empty one
+        # leaves the ordered quantity untouched.
+        self.assertEqual(promotion.b1t1_bonus_units(3, allowance=9), 3)
+        self.assertEqual(promotion.b1t1_delivered_quantity(3, allowance=0), 3)
+        # No budget at all means the offer is uncapped.
+        self.assertEqual(promotion.b1t1_bonus_units(5, allowance=None), 5)
+        # The product's own ceiling still outranks a generous budget, and it can never
+        # take back a piece the customer paid for.
+        self.assertEqual(promotion.b1t1_bonus_units(4, max_quantity=6, allowance=9), 2)
+        self.assertEqual(promotion.b1t1_delivered_quantity(4, max_quantity=4, allowance=9), 4)
+        # A partial budget can leave the basket off a whole block, which is exactly the
+        # case the delivered-basket shorthand cannot express.
+        buy_two = self.b1t1(name="Buy 2 Take 2", b1t1_quantity_threshold=2)
+        self.assertEqual(buy_two.b1t1_bonus_units(5, allowance=3), 3)
+        self.assertEqual(buy_two.b1t1_delivered_quantity(5, allowance=3), 8)
+        self.assertNotEqual(buy_two.b1t1_free_units(8), 3)
+
     # -- pricing ---------------------------------------------------------------
 
     def test_happy_path_subtracts_the_free_pieces(self):
@@ -741,7 +796,8 @@ class Buy1Take1Tests(PromotionTestCase):
         self.assertEqual(raised.exception.code, "product_not_eligible")
 
     def test_alternative_target_product_prices_the_gift(self):
-        promotion = self.b1t1(free_product=self.other_product)
+        # Uncapped so the block maths is what is under test, not the piece budget.
+        promotion = self.b1t1(free_product=self.other_product, per_customer_limit=0)
         evaluation = evaluate_promotion(
             identifier=promotion.slug, gross_subtotal=12000, product=self.product, product_quantity=4,
         )
@@ -822,10 +878,107 @@ class Buy1Take1Tests(PromotionTestCase):
         reprice_order(order)
         self.assertEqual(order.quote_breakdown[-1]["label"], "Buy 1 Take 1 — 2 free")
 
+    # -- per-customer free-piece budget -----------------------------------------
+
+    def test_a_single_order_cannot_take_more_pieces_than_the_limit(self):
+        # The reported bug: on a "1 per customer" offer a quantity of five printed ten
+        # pieces and discounted five of them, so one order spent five claims' worth.
+        promotion = self.b1t1()
+        for paid in (2, 3, 5):
+            with self.subTest(paid=paid):
+                evaluation = evaluate_promotion(
+                    identifier=promotion.slug,
+                    gross_subtotal=(paid + 1) * self.product.price,
+                    product=self.product,
+                    product_quantity=paid + 1,
+                    paid_quantity=paid,
+                )
+                self.assertEqual(evaluation.snapshot["b1t1_free_units"], 1)
+                self.assertEqual(evaluation.as_dict()["free_units"], 1)
+                self.assertEqual(evaluation.discount_amount, self.product.price)
+                self.assertEqual(
+                    promotion_line(evaluation)["label"], "Buy 1 Take 1 — 1 free",
+                )
+
+    def test_the_piece_budget_is_spent_across_orders_not_per_order(self):
+        # Two claims are allowed, but only two free pieces in total: it is the piece
+        # budget that runs out first, not the order count.
+        promotion = self.b1t1(name="Two free pieces per customer", per_customer_limit=2)
+        first_order, first = self.reserved(promotion, 4, user=self.customer)
+        self.assertEqual(first_order.product_quantity, 6)
+        self.assertEqual((first.discount_amount, first.free_units), (6000, 2))
+        self.assertEqual(promotion.redemption_count, 1)
+        self.assertEqual(b1t1_free_unit_allowance(promotion, user=self.customer), 0)
+
+        with self.assertRaises(PromotionError) as raised:
+            self.reserved(promotion, 2, user=self.customer)
+        self.assertEqual(raised.exception.code, "already_redeemed")
+        self.assertIn("free pieces", raised.exception.detail)
+
+        # A different shopper is untouched by the first one's spending.
+        other = User.objects.create(
+            username="other@example.com", email="other@example.com", role=User.Role.CLIENT,
+        )
+        second_order, other_claim = self.reserved(promotion, 3, user=other)
+        self.assertEqual((other_claim.free_units, second_order.product_quantity), (2, 5))
+
+    def test_releasing_a_claim_returns_its_free_pieces(self):
+        promotion = self.b1t1(name="Two free pieces per customer", per_customer_limit=2)
+        first_order, first = self.reserved(promotion, 4, user=self.customer)
+        self.assertEqual(first.free_units, 2)
+        release_order_promotion(first_order, reason="Cancelled by the customer")
+        # A released claim stops spending, so the very same pieces are available again.
+        self.assertEqual(b1t1_free_unit_allowance(promotion, user=self.customer), 2)
+        self.assertEqual(promotion.redemption_count, 0)
+        second_order, second = self.reserved(promotion, 5, user=self.customer)
+        self.assertEqual((second.free_units, second_order.product_quantity), (2, 7))
+
+    def test_reservation_records_the_pieces_the_admin_report_shows(self):
+        promotion = self.b1t1()
+        order, redemption = self.reserved(promotion, 6, user=self.customer)
+        self.assertEqual(
+            (order.product_paid_quantity, order.product_quantity, order.product_bonus_quantity),
+            (6, 7, 1),
+        )
+        self.assertEqual((redemption.free_units, redemption.discount_amount), (1, 3000))
+        self.assertEqual(OrderPromotion.objects.get(order=order).snapshot["b1t1_free_units"], 1)
+
+        rows = self.admin_client.get(
+            "/api/admin/promotions/redemptions/", {"promotion": promotion.pk},
+        ).json()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["free_units"], 1)
+        self.assertEqual(rows[0]["order"], order.pk)
+        # The claim count stays the number of orders that used the offer, and now
+        # agrees with the single piece that order was allowed to take.
+        self.assertEqual(promotion.redemption_count, 1)
+
+    def test_alternate_target_gifts_draw_from_the_same_budget(self):
+        # The budget counts gifted pieces whatever they are: a bigger quantity may not
+        # turn a "1 per customer" offer into two free copies of another product.
+        promotion = self.b1t1(name="Free photo print", free_product=self.other_product)
+        evaluation = evaluate_promotion(
+            identifier=promotion.slug, gross_subtotal=12000,
+            product=self.product, product_quantity=4,
+        )
+        self.assertEqual(evaluation.snapshot["b1t1_free_units"], 1)
+        self.assertEqual(evaluation.discount_amount, self.other_product.price)
+
+        order = self.quantity_order(promotion, 4)
+        reserve_order_promotion(order, gross_subtotal=12000)
+        with self.assertRaises(PromotionError) as raised:
+            evaluate_promotion(
+                identifier=promotion.slug, gross_subtotal=12000,
+                product=self.product, product_quantity=4, user=self.customer,
+            )
+        self.assertEqual(raised.exception.code, "already_redeemed")
+
     # -- API surfaces -----------------------------------------------------------
 
     def test_public_quote_exposes_the_buy1take1_line_and_applied_promotion(self):
-        promotion = self.b1t1()
+        # Unlimited per customer, so the offer gives whole blocks: four bought become
+        # eight printed. The piece budget is covered by its own tests below.
+        promotion = self.b1t1(per_customer_limit=0)
         response = self.api.post("/api/orders/quote/", {
             "order_mode": "catalogue",
             "product_id": self.product.pk,
@@ -906,7 +1059,7 @@ class Buy1Take1Tests(PromotionTestCase):
     def test_alternate_target_offer_leaves_the_ordered_quantity_alone(self):
         # A gift pointing at another product cannot ride inside this order's pieces,
         # so it keeps subtracting that product's price instead of inflating quantity.
-        promotion = self.b1t1(free_product=self.other_product)
+        promotion = self.b1t1(free_product=self.other_product, per_customer_limit=0)
         response = self.api.post("/api/orders/quote/", {
             "order_mode": "catalogue",
             "product_id": self.product.pk,
@@ -918,6 +1071,59 @@ class Buy1Take1Tests(PromotionTestCase):
         self.assertNotIn("bonus_quantity", body)
         self.assertEqual((body["gross_subtotal"], body["discount_total"], body["subtotal"]), (12000, 3000, 9000))
         self.assertEqual(body["lines"][0]["quantity"], 4)
+
+    def test_public_quote_caps_the_gift_at_the_allowance(self):
+        # The reproduction from the report: "1 per customer" and a quantity of two.
+        promotion = self.b1t1()
+        response = self.api.post("/api/orders/quote/", {
+            "order_mode": "catalogue",
+            "product_id": self.product.pk,
+            "product_quantity": 2,
+            "promotion": promotion.slug,
+        }, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        self.assertEqual(
+            (body["paid_quantity"], body["bonus_quantity"], body["delivered_quantity"]), (2, 1, 3),
+        )
+        self.assertEqual(body["lines"][0]["quantity"], 3)
+        self.assertEqual(body["lines"][-1]["label"], "Buy 1 Take 1 — 1 free")
+        self.assertEqual(body["applied_promotions"][0]["free_units"], 1)
+        self.assertEqual((body["gross_subtotal"], body["discount_total"]), (9000, 3000))
+        # Three pieces are printed but the customer is billed for the two they typed.
+        self.assertEqual(body["subtotal"], 2 * self.product.price)
+
+    @override_settings(ASYNC_FILE_PROCESSING_ENABLED=False, EMAIL_NOTIFICATIONS_ENABLED=False)
+    def test_created_order_keeps_the_paid_count_and_refuses_the_next_claim(self):
+        promotion = self.b1t1()
+        self.api.force_authenticate(user=self.customer)
+
+        def place_order(quantity):
+            return self.api.post("/api/orders/", {
+                "order_mode": "catalogue",
+                "product_id": self.product.pk,
+                "product_quantity": quantity,
+                "promotion": promotion.slug,
+                "files": [pdf_upload()],
+                "spec": json.dumps({"media_size": "ps_a4", "copies": 1}),
+            }, format="multipart")
+
+        created = place_order(2)
+        self.assertEqual(created.status_code, 201, created.content)
+        order = Order.objects.get(pk=created.json()["order"]["id"])
+        # The limit holds inside the order that had never seen the allowance spent.
+        self.assertEqual(
+            (order.product_paid_quantity, order.product_quantity, order.product_bonus_quantity),
+            (2, 3, 1),
+        )
+        self.assertEqual((order.gross_subtotal, order.discount_total, order.subtotal), (9000, 3000, 6000))
+        self.assertEqual(PromotionRedemption.objects.get(order=order).free_units, 1)
+        self.assertEqual(promotion.redemption_count, 1)
+
+        # The free piece is used up, so a second order cannot unlock another one.
+        refused = place_order(4)
+        self.assertEqual(refused.status_code, 409, refused.content)
+        self.assertEqual(refused.json()["code"], "already_redeemed")
 
     def test_admin_serializer_round_trips_the_threshold(self):
         created = self.admin_client.post("/api/admin/promotions/", {

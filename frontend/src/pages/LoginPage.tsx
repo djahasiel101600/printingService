@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import { useAuth } from "@/components/auth";
+import BrandLogo from "@/components/BrandLogo";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -46,6 +47,8 @@ export default function LoginPage() {
       <Card className="w-full max-w-md overflow-hidden border-primary/15 shadow-brand">
         {/* Brand band header, same treatment as the flyer's blue title strip. */}
         <CardHeader className="brand-gradient text-primary-foreground">
+          {/* Plated so the navy ink keeps its edge on the blue strip. */}
+          <BrandLogo variant="lockup" tone="on-brand" height={48} className="w-fit" />
           <CardTitle>Log in</CardTitle>
           <CardDescription className="text-primary-foreground/80">Enter your email and password to access your orders.</CardDescription>
         </CardHeader>

@@ -141,7 +141,7 @@ export default function AdminPromotionsPage() {
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Redemption history</CardTitle>
-          <CardDescription>Reservations hold campaign capacity while files are processed; cancelled or rejected orders release it.</CardDescription>
+          <CardDescription>Reservations hold campaign capacity while files are processed; cancelled or rejected orders release it. A Buy 1 Take 1 row also shows the pieces it used from that customer's limit.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -149,7 +149,7 @@ export default function AdminPromotionsPage() {
             <Select value={redemptionStatus} onValueChange={setRedemptionStatus}><SelectTrigger aria-label="Filter redemptions by status"><SelectValue placeholder="All statuses" /></SelectTrigger><SelectContent><SelectItem value="all">All statuses</SelectItem><SelectItem value="reserved">Reserved</SelectItem><SelectItem value="redeemed">Redeemed</SelectItem><SelectItem value="released">Released</SelectItem></SelectContent></Select>
           </div>
           <AsyncBoundary isLoading={redemptionsQuery.isLoading} error={redemptionsQuery.error} isEmpty={visibleRedemptions.length === 0} onRetry={() => redemptionsQuery.refetch()} empty={<p className="text-sm text-muted-foreground">No redemptions match these filters.</p>}>
-            <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Order</TableHead><TableHead>Customer</TableHead><TableHead>Status</TableHead><TableHead>Discount</TableHead><TableHead>Reserved</TableHead></TableRow></TableHeader><TableBody>{visibleRedemptions.map((row) => <TableRow key={row.id}><TableCell><Link className="font-medium text-primary hover:underline" to={`/admin/orders/${row.order}`}>{row.order_tracking_id}</Link></TableCell><TableCell>{row.customer_email || "—"}</TableCell><TableCell><Badge variant="outline">{row.status}</Badge></TableCell><TableCell>{formatPeso(row.discount_amount / 100)}</TableCell><TableCell>{formatDateTime(row.reserved_at)}</TableCell></TableRow>)}</TableBody></Table></div>
+            <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Order</TableHead><TableHead>Customer</TableHead><TableHead>Status</TableHead><TableHead>Discount</TableHead><TableHead>Free pieces</TableHead><TableHead>Reserved</TableHead></TableRow></TableHeader><TableBody>{visibleRedemptions.map((row) => <TableRow key={row.id}><TableCell><Link className="font-medium text-primary hover:underline" to={`/admin/orders/${row.order}`}>{row.order_tracking_id}</Link></TableCell><TableCell>{row.customer_email || "—"}</TableCell><TableCell><Badge variant="outline">{row.status}</Badge></TableCell><TableCell>{formatPeso(row.discount_amount / 100)}</TableCell><TableCell>{row.free_units || "—"}</TableCell><TableCell>{formatDateTime(row.reserved_at)}</TableCell></TableRow>)}</TableBody></Table></div>
           </AsyncBoundary>
         </CardContent>
       </Card>

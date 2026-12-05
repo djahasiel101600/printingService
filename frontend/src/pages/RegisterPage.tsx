@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import { useAuth } from "@/components/auth";
+import BrandLogo from "@/components/BrandLogo";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -52,6 +53,8 @@ export default function RegisterPage() {
       <Card className="w-full max-w-md overflow-hidden border-primary/15 shadow-brand">
         {/* Brand band header, same treatment as the flyer's blue title strip. */}
         <CardHeader className="brand-gradient text-primary-foreground">
+          {/* Plated so the navy ink keeps its edge on the blue strip. */}
+          <BrandLogo variant="lockup" tone="on-brand" height={48} className="w-fit" />
           <CardTitle>Create an account</CardTitle>
           <CardDescription className="text-primary-foreground/80">Save your details and track all your orders in one place.</CardDescription>
         </CardHeader>

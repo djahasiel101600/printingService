@@ -142,7 +142,7 @@ class PromotionRedemptionSerializer(serializers.ModelSerializer):
         model = PromotionRedemption
         fields = [
             "id", "promotion", "code", "order", "order_tracking_id", "customer", "customer_email",
-            "status", "discount_amount", "reserved_budget_amount", "reserved_at", "redeemed_at",
+            "status", "discount_amount", "free_units", "reserved_budget_amount", "reserved_at", "redeemed_at",
             "released_at", "release_reason",
         ]
         read_only_fields = fields

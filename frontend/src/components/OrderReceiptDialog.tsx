@@ -1,5 +1,6 @@
 import { Printer } from "lucide-react";
 
+import BrandLogo from "@/components/BrandLogo";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -71,7 +72,10 @@ export default function OrderReceiptDialog({ order, open, onClose }: Props) {
         <div className="print-receipt rounded-lg border bg-white p-6 text-black">
           <div className="flex items-start justify-between border-b border-black/15 pb-4">
             <div>
-              <p className="text-lg font-bold tracking-wide">PrintEasy</p>
+              {/* The paper is white, so the artwork needs no plate here. It is an
+                  <img> rather than a background, so it prints even when the
+                  browser's "background graphics" option is off. */}
+              <BrandLogo variant="lockup" height={44} className="mb-1 w-fit" />
               <p className="text-xs text-black/60">Order receipt</p>
             </div>
             <div className="text-right">

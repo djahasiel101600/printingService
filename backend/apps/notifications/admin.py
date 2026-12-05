@@ -4,8 +4,31 @@ from django.utils import timezone
 
 from apps.common.observability import emit_event
 
-from .models import EmailOutbox
+from .models import EmailOutbox, Notification
 from .services import dispatch_email
+
+
+@admin.register(Notification)
+class NotificationAdmin(admin.ModelAdmin):
+    """Read-only inbox: rows are written by the order lifecycle, never by hand."""
+
+    list_display = ("id", "kind", "recipient", "title", "order", "created_at", "read_at")
+    list_filter = ("kind", "read_at")
+    search_fields = ("title", "body", "recipient__email")
+    readonly_fields = (
+        "recipient", "order", "kind", "title", "body", "payload",
+        "created_at", "read_at",
+    )
+    date_hierarchy = "created_at"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(EmailOutbox)

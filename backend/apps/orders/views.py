@@ -382,8 +382,9 @@ class OrderCreateView(APIView):
         if product is not None:
             # Buy 1 Take 1 is the one benefit that changes how many pieces the order
             # contains: the shop has to print the gifted ones, so ``product_quantity``
-            # stores paid + free and the discount line subtracts exactly the free half.
-            # The customer still pays for the count they typed.
+            # stores paid + free and the discount line subtracts exactly the free ones.
+            # The paid count is stored alongside it because the giveaway is capped by
+            # the customer's remaining allowance, not by the size of the basket.
             delivered_quantity = resolve_b1t1_delivered_quantity(
                 identifier=promotion_identifier,
                 code=promotion_code_input,
@@ -401,6 +402,7 @@ class OrderCreateView(APIView):
                 "product_min_quantity_snapshot": product.min_quantity,
                 "product_max_quantity_snapshot": product.max_quantity,
                 "product_quantity": delivered_quantity,
+                "product_paid_quantity": product_quantity,
             }
         file_specs = []
         for index in range(len(files)):
@@ -616,6 +618,7 @@ class QuoteView(APIView):
                     gross_subtotal=quote.subtotal,
                     product=product,
                     product_quantity=delivered_quantity,
+                    paid_quantity=paid_quantity,
                 )
             except PromotionError as exc:
                 return Response({"detail": exc.detail, "code": exc.code}, status=409)
@@ -2250,7 +2253,14 @@ class AdminOrderProductView(APIView):
                     order_file.save(update_fields=["page_selection", "final_file", "replaced_by_admin"])
                 delete_storage_names_after_commit(stale_final_names)
                 order.product_quantity = quantity
-                order.save(update_fields=["product_quantity", "updated_at"])
+                if order.product_paid_quantity is not None:
+                    # The admin is setting how many pieces the shop produces, so the
+                    # promotion's gift stays intact and the paid count moves under it.
+                    # Leaving it at the old value would misreport the free pieces.
+                    order.product_paid_quantity = max(0, quantity - order.product_bonus_quantity)
+                order.save(update_fields=[
+                    "product_quantity", "product_paid_quantity", "updated_at",
+                ])
                 reprice_order(order)
                 detail = (
                     f"Quantity {old_quantity} -> {quantity} {order.product_unit_label_snapshot}; "

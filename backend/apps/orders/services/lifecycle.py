@@ -230,9 +230,14 @@ def _apply_transition(
         changes=audit_changes,
         request_id=request_id,
     )
-    from .notifications import notify_status_change
+    from .notifications import notify_staff_of_placement, notify_status_change
 
     notify_status_change(order, old_status, target_status, note)
+    # Staff get told the moment the order first enters the pipeline. The helper
+    # itself decides whether this transition counts as a placement, so every
+    # entry point (customer checkout, free promo order, admin-created order)
+    # alerts exactly once without duplicating the state-machine rules here.
+    notify_staff_of_placement(order, old_status, target_status, note)
     emit_event(
         "order.transition",
         order_id=order.pk,

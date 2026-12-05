@@ -10,6 +10,10 @@ Covers the two guarantees the shop asked for:
 
 Also asserts that a mail outage can never fail an order, and that the switch
 in settings silences the stream.
+
+Placing an order now also alerts staff (see ``test_staff_notifications.py``), so
+the assertions here are scoped to customer recipients — the *customer* gets
+exactly one mail per event regardless of how many staff accounts exist.
 """
 import json
 from unittest import mock
@@ -30,6 +34,13 @@ from .tests import make_pdf
 GUEST_EMAIL = "walkin@example.com"
 CLIENT_EMAIL = "ana.signed@example.com"
 ADMIN_EMAIL = "owner@shop.local"
+
+CUSTOMER_EMAILS = {GUEST_EMAIL, CLIENT_EMAIL}
+
+
+def customer_mail() -> list:
+    """Only the mail addressed to a customer, never the staff new-order alerts."""
+    return [message for message in mail.outbox if set(message.to) & CUSTOMER_EMAILS]
 
 
 def html_body(message) -> str:
@@ -85,8 +96,9 @@ class NotificationTestCase(TransactionTestCase):
 
     @staticmethod
     def last_message():
-        assert len(mail.outbox) >= 1, "expected at least one email"
-        return mail.outbox[-1]
+        messages = customer_mail()
+        assert len(messages) >= 1, "expected at least one email"
+        return messages[-1]
 
     def assert_tracking_id_sent(self, recipient: str, tracking_id: str, message=None) -> None:
         message = message or self.last_message()
@@ -103,36 +115,36 @@ class PlacementNotificationTests(NotificationTestCase):
 
     def test_signed_in_customer_receives_the_tracking_id(self):
         order = self.place_signed_in_order()
-        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(len(customer_mail()), 1)
         self.assert_tracking_id_sent(CLIENT_EMAIL, order["tracking_id"])
-        self.assertIn("tracking ID", mail.outbox[0].subject)
+        self.assertIn("tracking ID", customer_mail()[0].subject)
         # The order is owned by the account, so the mail is the account address.
         live = Order.objects.get(pk=order["id"])
         self.assertEqual(live.user, self.customer)
 
     def test_guest_with_an_email_contact_receives_the_tracking_id(self):
         order = self.place_guest_order("email", GUEST_EMAIL)
-        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(len(customer_mail()), 1)
         self.assert_tracking_id_sent(GUEST_EMAIL, order["tracking_id"])
 
     def test_guest_with_only_a_phone_receives_nothing(self):
         """No email address on file — the tracking page is their channel."""
         order = self.place_guest_order("phone", "+639171234567")
-        self.assertEqual(mail.outbox, [])
+        self.assertEqual(customer_mail(), [])
         # ...and the order still exists normally.
         self.assertEqual(Order.objects.get(pk=order["id"]).status,
                          Order.Status.AWAITING_PAYMENT)
 
     def test_guest_with_an_unusable_address_receives_nothing(self):
         order = self.place_guest_order("email", "not-an-email")
-        self.assertEqual(mail.outbox, [])
+        self.assertEqual(customer_mail(), [])
         self.assertEqual(Order.objects.get(pk=order["id"]).tracking_id, order["tracking_id"])
 
     def test_every_placed_order_gets_exactly_one_email(self):
         self.place_signed_in_order()
         mail.outbox.clear()
         self.place_guest_order()
-        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(len(customer_mail()), 1)
 class StatusNotificationTests(NotificationTestCase):
     """Every customer-visible transition sends exactly one email."""
 
@@ -175,8 +187,8 @@ class StatusNotificationTests(NotificationTestCase):
                 )
                 self.order.set_status(status, note=f"now {status}")
 
-        self.assertEqual(len(mail.outbox), len(predecessors))
-        for message, status in zip(mail.outbox, predecessors):
+        self.assertEqual(len(customer_mail()), len(predecessors))
+        for message, status in zip(customer_mail(), predecessors):
             self.assertEqual(message.to, [GUEST_EMAIL])
             self.assertIn(self.order.tracking_id, message.subject)
             self.assertIn(self.order.tracking_id, message.body)

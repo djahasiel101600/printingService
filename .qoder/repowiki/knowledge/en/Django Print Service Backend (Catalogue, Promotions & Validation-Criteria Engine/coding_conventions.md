@@ -1,6 +1,0 @@
-- New validation-criteria types are added by registering a triple in `apps/common/criteria.py` — a `_validate_<type>` schema function, a `_check_<type>` runtime function, and entries in both `CRITERION_TYPES` and `CRITERION_CHECKS` — without touching database schemas.
-- Model fields that carry admin-configurable JSON payloads use a dedicated module-level validator function passed as `validators=[...]` on the `JSONField` (e.g. `validate_default_spec`, `validate_validation_criteria`).
-- Allowed values for typed JSON fields are declared as closed allow-lists or choice sets (`ALLOWED_MIME_TYPES`, `ALLOWED_SPEC_KEYS`, `CHOICES`, `REQUIRED_FIELDS_ALLOWLIST`) and validated against them before any downstream logic runs.
-- Structured failures are returned as frozen dataclasses (`CriterionFailure`, `CriterionUpload`) with an `as_dict()` method instead of raw dicts, keeping error payloads consistent across save-time and request-time paths.
-- Human-facing messages prefer a per-rule `message` override and fall back to a `default_hint` generator, so admin-authored hints always win over generated text.
-- Expensive operations like PIL image decoding are gated behind explicit feature flags (`criterion_needs_dimensions`, `with_dimensions`) so hot paths skip pixel inspection unless a rule actually requires it.

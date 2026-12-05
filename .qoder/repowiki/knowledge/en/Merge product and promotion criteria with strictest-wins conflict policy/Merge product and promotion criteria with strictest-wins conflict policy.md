@@ -7,24 +7,24 @@ category: adr
 
 # Merge product and promotion criteria with strictest-wins conflict policy
 
-_Source: coding plans from commit period ea39ef0 → 449386c — records intent at planning time; the implementation may lag or differ._
+_Source: coding plans from commit period 160b191 → e741401 — records intent at planning time; the implementation may lag or differ._
 
 **Status:** accepted
 
 ## Context
-A product and an attached promotion can both declare rules. When they overlap, the system must produce a single deterministic set of requirements without manual reconciliation, and must fail fast when the combination is unsatisfiable.
+An order can be attached to both a catalogue Product and a Promotion, so rules from both sources must be combined into one authoritative set. Conflicting bounds (e.g. different `minimum_file_size` or `required_file_type` allow-lists) must resolve deterministically without surprising admins.
 
 ## Decision drivers
-- deterministic merge
-- fail-fast on impossible combinations
-- additive union so promotions tighten but never relax product rules
+- deterministic resolution of overlapping rules
+- preserve additive intent while tightening bounds
+- fail-fast on unsatisfiable combinations
 
 ## Considered options
-- **Strictest-wins per type (max for minimums, min for maximums, intersection for allow-lists, union for required sets)** — pros: predictable, fails early with `criteria_conflict` on empty intersections, additive semantics; cons: requires explicit handling per rule type in the merge function
-- **Promotion overrides product entirely** _(rejected)_ — pros: simple; cons: loses product-level safety nets; not additive
+- **Strictest-wins union per type (max for minima, min for maxima, intersection for allow-lists, union for sets)** — pros: predictable, admin-friendly: combining two rule sets never relaxes a bound; cons: an empty intersection becomes unsatisfiable → 400 `criteria_conflict`
+- **Promotion overrides product entirely** — pros: simple precedence rule; cons: product requirements silently dropped; harder to reason about combined constraints
 
 ## Decision
-Implement `merge_rules(*rule_lists)` that unions lists and applies strictest-wins per type (`minimum_files`/`minimum_file_size` take max, `maximum_file_size` takes min, `min_resolution` is component-wise max, `required_file_type` is intersection, `required_fields` is set union); an empty intersection returns `criteria_conflict`.
+Implement `merge_rules(*rule_lists)` that unions same-type rules using the strictest bound (max for `minimum_files`/`minimum_file_size`, min for `maximum_file_size`, component-wise max for `min_resolution`, intersection for `required_file_type`, set union for `required_fields`). An empty intersection returns 400 `criteria_conflict`; otherwise `evaluate_rules` runs against staged uploads and request fields.
 
 ## Consequences
-Merging happens at order creation, file reupload, and quote hinting only; existing orders/promotions are unaffected because the field defaults to `[]`. Conflicts surface as a structured 400 error naming each failed rule, and the frontend renders them inline.
+Admins can layer stricter promo requirements over product defaults without losing them. Conflicts surface immediately as `criteria_not_met`/`criteria_conflict` errors naming the failed rule. Backward compatibility is preserved because empty lists short-circuit all hooks and enforcement only applies at order creation, reupload, and quote hinting — never retroactively.

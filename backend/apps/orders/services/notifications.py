@@ -29,11 +29,15 @@ from django.conf import settings
 from django.core.validators import ValidationError, validate_email
 from django.utils import timezone
 
+from apps.common.observability import emit_event
 from apps.notifications.services import enqueue_email
 
 from apps.orders.models import Order
 
 log = logging.getLogger(__name__)
+
+# Staff counterpart of the customer templates below: same outbox, own audience.
+STAFF_NEW_ORDER_TEMPLATE = "emails/staff_new_order"
 
 # One message per customer-visible status, written the way a shop counter would
 # say it. A status missing from this map still gets an email (with the neutral
@@ -127,6 +131,123 @@ def notify_payment_received(payment, *, refund_pending: bool = False) -> bool:
         order,
         deduplication_key=f"payment:{payment.pk}:emails/payment_receipt",
     )
+
+
+def notify_staff_of_placement(order: Order, old_status: str, new_status: str,
+                             note: str = "") -> int:
+    """Tell every admin and approver that a new order needs their attention.
+
+    Two channels, one event:
+
+    * a :class:`~apps.notifications.models.Notification` row per staff member,
+      which is what the dashboard bell polls and the e-mail alternative cannot
+      cover (an approver reading the queue on-screen must not have to refresh);
+    * an e-mail through the same durable outbox the customer mail uses, so the
+      alert still lands when nobody is looking at the site.
+
+    ``_is_placement`` is the whole duplicate guard: it is only true for the first
+    exit out of draft, which the state machine can perform at most once per order
+    (draft is never re-entered), so a revision re-upload going
+    ``revision_requested -> pending_review`` stays silent. The unique constraint on
+    (recipient, kind, order) and the per-recipient outbox key make even a repeated
+    call here idempotent.
+
+    Returns the number of staff who were newly alerted. Best-effort like the
+    customer mail: a failure is logged and never breaks the transition.
+    """
+    if not _is_placement(old_status, new_status):
+        return 0
+    try:
+        from apps.notifications.models import Notification
+
+        recipients = _staff_recipients()
+        if not recipients:
+            log.info("No staff accounts to notify about order %s", order.tracking_id)
+            return 0
+
+        context = _staff_context(order, note)
+        title = f"New order from {context['client_name']}"
+        body = " · ".join(filter(None, [
+            context["tracking_id"],
+            context["product"],
+            f"{context['quantity']} {context['unit_label']}" if context["quantity"] else "",
+            f"PHP {context['amount']}",
+        ]))
+        alerted = 0
+        for user in recipients:
+            _row, created = Notification.objects.get_or_create(
+                recipient=user,
+                kind=Notification.Kind.NEW_ORDER,
+                order=order,
+                defaults={
+                    "title": title[:140],
+                    "body": body,
+                    "payload": {
+                        "order_id": context["order_id"],
+                        "tracking_id": context["tracking_id"],
+                        "amount": context["amount"],
+                        # A router-relative path: the bell deep-links straight to
+                        # the order, while the e-mail uses the absolute queue URL.
+                        "href": f"/admin/orders/{order.pk}",
+                    },
+                },
+            )
+            if not created:
+                continue
+            alerted += 1
+            # ``enqueue_email`` no-ops when e-mail is switched off or the account
+            # has no address, so the in-app alert survives either case.
+            enqueue_email(
+                deduplication_key=f"order:{order.pk}:staff:{user.pk}:new_order",
+                template=STAFF_NEW_ORDER_TEMPLATE,
+                recipient=user.email,
+                subject=f"New order {order.tracking_id} — {context['client_name']}, PHP {context['amount']}",
+                context={**context, "staff_name": user.get_full_name() or user.email},
+            )
+        emit_event(
+            "order.staff_notified", order_id=order.pk, staff_count=alerted,
+            new_status=new_status,
+        )
+        return alerted
+    except Exception:  # noqa: BLE001 - notifications must never break orders
+        log.exception("Could not notify staff about new order %s", order.tracking_id)
+        return 0
+
+
+def _staff_recipients() -> list:
+    """Active admins and approvers — everyone who may work the review queue."""
+    from django.contrib.auth import get_user_model
+
+    User = get_user_model()
+    return list(User.objects.filter(
+        role__in=[User.Role.ADMIN, User.Role.APPROVER], is_active=True,
+    ).order_by("id"))
+
+
+def _staff_context(order: Order, note: str) -> dict:
+    """Flat, e-mail-safe facts about the order (no model instances)."""
+    quantity = order.product_quantity
+    product = (order.product_name_snapshot or "").strip() or "Custom print job"
+    unit_label = (order.product_unit_label_snapshot or "").strip() or "pieces"
+    placed_at = timezone.localtime(order.created_at) if order.created_at else timezone.now()
+    return {
+        "order_id": order.pk,
+        "tracking_id": order.tracking_id,
+        "client_name": order.client_display_name,
+        "product": product,
+        "quantity": quantity,
+        "unit_label": unit_label,
+        # B1T1 prints more than the customer paid for; staff need to see both.
+        "bonus_quantity": order.product_bonus_quantity,
+        "amount": f"{order.subtotal / 100:.2f}",
+        "balance_due": f"{order.balance_due / 100:.2f}",
+        "file_count": order.files.count(),
+        "status_display": order.get_status_display(),
+        "order_mode": order.order_mode,
+        "placed_at": placed_at.strftime("%b %d, %Y %I:%M %p"),
+        "note": note or "",
+        "review_url": f"{settings.FRONTEND_URL.rstrip('/')}/admin",
+    }
 
 
 def _is_placement(old_status: str, new_status: str) -> bool:

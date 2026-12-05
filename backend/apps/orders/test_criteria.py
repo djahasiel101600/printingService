@@ -222,6 +222,9 @@ class OrderCriteriaEnforcementTests(TestCase):
     def test_buy1take1_still_enforces_merged_criteria(self):
         promo = self.create_active_promotion(
             name="Buy 1 Take 1 ID pics", benefit_type=Promotion.BenefitType.BUY1TAKE1, value=0,
+            # Unlimited per customer, so the criteria under test decide the outcome and
+            # not the free-piece budget (see promotions/tests.py for that).
+            per_customer_limit=0,
             validation_criteria=[{"type": "required_file_type", "accept": ["image/png"]}],
         )
         # The two-piece order earns two free ones, but the upload breaks the rule.
