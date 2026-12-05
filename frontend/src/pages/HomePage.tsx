@@ -75,9 +75,10 @@ const SHOP_PHOTO = {
 // Map shown on the page itself (no API key needed). Change z to zoom in/out.
 const SHOP_MAP_EMBED_URL = `https://maps.google.com/maps?q=${SHOP.lat},${SHOP.lng}&z=17&output=embed`;
 
-// Product walkthrough clip (hosted by demosmith). Swap this one constant if the
-// video is re-recorded — nothing else on the page depends on it.
-const WALKTHROUGH_EMBED_URL = "https://public.demosmith.ai/b9e7b3a3/embed.html";
+// Product walkthrough clip, served from our own origin (frontend/public/video).
+// Swap this one constant if the video is re-recorded — nothing else on the page
+// depends on it. The file is 16:9, which is what the frame below assumes.
+const WALKTHROUGH_VIDEO_URL = "/video/38a38882c3c64da587bce3ffe567a4a7.mp4";
 
 // Purely illustrative content for the order slip shown in the hero.
 const SAMPLE_SLIP = {
@@ -323,13 +324,17 @@ export default function HomePage() {
             </p>
             <div className="overflow-hidden rounded-2xl border border-primary/15 bg-muted shadow-brand ring-1 ring-primary/10">
               <div className="aspect-video w-full">
-                <iframe
-                  src={WALKTHROUGH_EMBED_URL}
-                  title="Walkthrough of the print ordering flow"
-                  className="h-full w-full border-0"
-                  allow="fullscreen; picture-in-picture"
-                  allowFullScreen
-                  loading="lazy"
+                {/* Self-hosted rather than embedded: no third-party script loads
+                    on the homepage, and the clip stays ours if the vendor moves.
+                    preload="metadata" keeps the ~12 MB file from downloading
+                    before anyone presses play. */}
+                <video
+                  src={WALKTHROUGH_VIDEO_URL}
+                  aria-label="Walkthrough of the print ordering flow"
+                  className="h-full w-full object-contain"
+                  controls
+                  playsInline
+                  preload="metadata"
                 />
               </div>
             </div>
