@@ -136,6 +136,15 @@ export default function AdminOrderDetailPage() {
     null,
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // The delete endpoint requires a reason, stores it on the order and in the audit
+  // log, and can refuse the call with a block code. The dialog has to collect all
+  // of that, so these live beside `confirmDelete` rather than in the shared note.
+  const [deletionReason, setDeletionReason] = useState("");
+  const [overrideReason, setOverrideReason] = useState("");
+  const [deletionBlock, setDeletionBlock] = useState<{
+    code: string;
+    detail: string;
+  } | null>(null);
   const [showReceipt, setShowReceipt] = useState(false);
   const [catalogueQuantity, setCatalogueQuantity] = useState("");
   const [quantityError, setQuantityError] = useState("");
@@ -224,14 +233,49 @@ export default function AdminOrderDetailPage() {
   // D of CRUD. The API restricts deletion to shop admins (mirrors cancel),
   // so the button only renders for them too.
   const deleteMutation = useMutation({
-    mutationFn: async () => (await api.delete(`/admin/orders/${id}/`)).status,
+    mutationFn: async () =>
+      (
+        await api.delete(`/admin/orders/${id}/`, {
+          // DELETE carries a JSON body: `reason` is mandatory server-side, and
+          // `override_reason` is only sent when the admin is forcing past a
+          // still-unresolved refund.
+          data: {
+            reason: deletionReason.trim(),
+            ...(overrideReason.trim()
+              ? { override_reason: overrideReason.trim() }
+              : {}),
+          },
+        })
+      ).status,
     onSuccess: () => {
       toast.success("Order deleted.");
       queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
       navigate("/admin");
     },
-    onError: (err) => toast.error(apiErrorMessage(err)),
+    onError: (error: unknown) => {
+      const detail = apiErrorMessage(error);
+      const code = (
+        error as { response?: { data?: { code?: string } } }
+      )?.response?.data?.code;
+      // A toast would sit behind this modal and disappear, so refusals that the
+      // admin can act on are reported inline instead.
+      if (code === "refund_unresolved" || code === "print_job_in_flight") {
+        setDeletionBlock({ code, detail });
+        return;
+      }
+      toast.error(detail);
+    },
   });
+
+  /** Closing discards the typed reason so it can never be reused by accident. */
+  const closeDelete = (open: boolean) => {
+    setConfirmDelete(open);
+    if (!open) {
+      setDeletionReason("");
+      setOverrideReason("");
+      setDeletionBlock(null);
+    }
+  };
 
   if (isLoading) return <DetailSkeleton />;
 
@@ -887,10 +931,7 @@ export default function AdminOrderDetailPage() {
       </Dialog>
 
       {/* ------------------------------------------------ delete dialog */}
-      <Dialog
-        open={confirmDelete}
-        onOpenChange={(open) => !open && setConfirmDelete(false)}
-      >
+      <Dialog open={confirmDelete} onOpenChange={closeDelete}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Delete this order permanently?</DialogTitle>
@@ -900,14 +941,64 @@ export default function AdminOrderDetailPage() {
               payments are refunded first. This can&apos;t be undone.
             </DialogDescription>
           </DialogHeader>
+
+          {/* The server refuses a deletion with no reason, so the field is
+              required here too — the button cannot be pressed on an empty box. */}
+          <div className="space-y-1.5">
+            <Label htmlFor="deletion-reason">
+              Reason <span className="text-destructive">*</span>
+            </Label>
+            <Textarea
+              id="deletion-reason"
+              rows={2}
+              value={deletionReason}
+              onChange={(e) => {
+                setDeletionReason(e.target.value);
+                if (deletionBlock) setDeletionBlock(null);
+              }}
+              placeholder="e.g. Duplicate of PSP-1234-ABCD, placed twice at the counter"
+            />
+            <p className="text-xs text-muted-foreground">
+              Required. Saved on the order and in the audit log.
+            </p>
+          </div>
+
+          {deletionBlock && (
+            <div className="space-y-2" role="alert">
+              <p className="flex items-start gap-2 text-sm text-destructive">
+                <AlertTriangle
+                  aria-hidden
+                  className="mt-0.5 h-4 w-4 shrink-0"
+                />
+                {deletionBlock.detail}
+              </p>
+              {/* Only an unresolved refund can be overridden; a job still in the
+                  printer queue has to finish first, whatever the admin types. */}
+              {deletionBlock.code === "refund_unresolved" && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="deletion-override-reason">
+                    Override reason
+                  </Label>
+                  <Textarea
+                    id="deletion-override-reason"
+                    rows={2}
+                    value={overrideReason}
+                    onChange={(e) => setOverrideReason(e.target.value)}
+                    placeholder="Why the refund can be left open — e.g. cash was already handed back at the counter"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
           <DialogFooter className="gap-2 sm:gap-0">
-            <Button variant="outline" onClick={() => setConfirmDelete(false)}>
+            <Button variant="outline" onClick={() => closeDelete(false)}>
               Go back
             </Button>
             <Button
               variant="destructive"
               onClick={() => deleteMutation.mutate()}
-              disabled={deleteMutation.isPending}
+              disabled={deleteMutation.isPending || !deletionReason.trim()}
             >
               {deleteMutation.isPending ? (
                 <Loader2 aria-hidden className="mr-2 h-4 w-4 animate-spin" />
