@@ -1,0 +1,1 @@
+Django 5.2 + Django REST Framework + simple-JWT on the backend; Vite + React + TypeScript + Tailwind + PostCSS on the frontend; PostgreSQL (`psycopg[binary]`), Celery + Redis for async jobs, Pillow + pypdf/pypdfium2 for image/PDF handling, filetype for MIME detection, cryptography for signing, prometheus-client for metrics.

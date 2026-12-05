@@ -374,18 +374,20 @@ export default function HomePage() {
                           : "border-primary/10",
                       )}
                     >
+                      {/* Same 4:3 tile as /catalogue and the product detail page, so a
+                          cover shot to the guide's 1600x1200 is never cropped here. */}
                       {product.cover_image_url ? (
                         <img
                           src={product.cover_image_url}
                           alt={`${product.name} cover photo`}
                           loading="lazy"
                           decoding="async"
-                          className="aspect-[16/9] w-full object-cover"
+                          className="aspect-[4/3] w-full object-cover"
                         />
                       ) : (
                         <div
                           aria-hidden="true"
-                          className="brand-wash flex aspect-[16/9] w-full items-center justify-center text-primary/50"
+                          className="brand-wash flex aspect-[4/3] w-full items-center justify-center text-primary/50"
                         >
                           <Store className="h-10 w-10" />
                         </div>

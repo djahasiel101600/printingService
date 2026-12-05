@@ -3,11 +3,11 @@ schema_version: 1
 locale: en-US
 branch: main
 nodes_managed: true
-exported_at: "2026-12-05T00:59:09Z"
+exported_at: "2026-12-05T01:28:01Z"
 modules:
     "":
-        dir_name: Django Print Service Backend (Catalogue, Promotions & Validation-Criteria Engine
-        title: Django Print Service Backend (Catalogue, Promotions & Validation-Criteria Engine)
+        dir_name: Django Backend & Vite Frontend for the Printing Service
+        title: Django Backend & Vite Frontend for the Printing Service
         scope: []
         source_files: []
         children: []

@@ -49,10 +49,13 @@ export default function CataloguePage() {
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {products.map((product) => (
             <Card key={product.id} className={cn("group overflow-hidden transition-[box-shadow,transform] hover:-translate-y-0.5 hover:shadow-brand", product.is_featured ? "border-primary/45 ring-2 ring-primary/20" : "border-primary/10")}>
+              {/* 4:3 tile to match the cover-photo guide and the detail page, so a
+                  recommended 1600x1200 upload shows whole instead of losing its top
+                  and bottom to a wider crop. */}
               {product.cover_image_url ? (
-                <img src={product.cover_image_url} alt={`${product.name} cover photo`} loading="lazy" decoding="async" className="aspect-[16/9] w-full object-cover" />
+                <img src={product.cover_image_url} alt={`${product.name} cover photo`} loading="lazy" decoding="async" className="aspect-[4/3] w-full object-cover" />
               ) : (
-                <div className="brand-wash flex aspect-[16/9] items-center justify-center text-primary/50" aria-hidden="true"><Store className="h-10 w-10" /></div>
+                <div className="brand-wash flex aspect-[4/3] items-center justify-center text-primary/50" aria-hidden="true"><Store className="h-10 w-10" /></div>
               )}
               <CardContent className="space-y-4 p-5">
                 <div>

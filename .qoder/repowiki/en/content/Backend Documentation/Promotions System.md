@@ -13,11 +13,21 @@
 - [0002_orderpromotion_order_promotion_one_per_order.py](file://backend/apps/promotions/migrations/0002_orderpromotion_order_promotion_one_per_order.py)
 - [0003_promotion_validation_criteria.py](file://backend/apps/promotions/migrations/0003_promotion_validation_criteria.py)
 - [0004_promotion_buy1take1.py](file://backend/apps/promotions/migrations/0004_promotion_buy1take1.py)
+- [0005_alter_promotion_b1t1_quantity_threshold.py](file://backend/apps/promotions/migrations/0005_alter_promotion_b1t1_quantity_threshold.py)
+- [tests.py](file://backend/apps/promotions/tests.py)
 - [types.ts](file://frontend/src/lib/types.ts)
 - [promotions.ts](file://frontend/src/lib/promotions.ts)
 - [HomePage.tsx](file://frontend/src/pages/HomePage.tsx)
 - [AdminPromotionsPage.tsx](file://frontend/src/pages/AdminPromotionsPage.tsx)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Updated Buy 1 Take 1 documentation to reflect the new block-based quantity calculation and delivered quantity resolution.
+- Added coverage of the `b1t1_free_units` method for improved free units calculation.
+- Documented the new migration clarifying the `b1t1_quantity_threshold` field semantics.
+- Enhanced test coverage documentation for comprehensive Buy 1 Take 1 scenarios.
+- Updated diagrams to reflect the enhanced block-based quantity handling.
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -31,7 +41,9 @@
 9. [Conclusion](#conclusion)
 
 ## Introduction
-The Promotions System enables the printing service to create, publish, and apply limited-time offers to orders. It supports percentage discounts, fixed amount discounts, free catalogue products, and a Buy 1 Take 1 benefit that can increase the number of printed pieces while keeping the customer’s paid quantity unchanged. The system enforces scheduling, codes, per-customer limits, global redemption caps, budget caps, minimum spend or quantity rules, email verification requirements, and product eligibility. It also records promotion events for analytics and preserves historical snapshots so quotes remain accurate after promotions change.
+The Promotions System enables the printing service to create, publish, and apply limited-time offers to orders. It supports percentage discounts, fixed amount discounts, free catalogue products, and a Buy 1 Take 1 benefit that can increase the number of printed pieces while keeping the customer's paid quantity unchanged. The system enforces scheduling, codes, per-customer limits, global redemption caps, budget caps, minimum spend or quantity rules, email verification requirements, and product eligibility. It also records promotion events for analytics and preserves historical snapshots so quotes remain accurate after promotions change.
+
+**Updated** Enhanced Buy 1 Take 1 functionality now uses block-based quantity calculation with improved delivered quantity resolution and more precise free units computation methods.
 
 ## Project Structure
 The backend is a Django application under `backend/apps/promotions`. It exposes REST endpoints through DRF views, serializes data with DRF serializers, persists state in models, and implements business logic in services. A small set of web views renders a crawler-friendly landing page. Migrations evolve the schema over time. The frontend consumes public and admin endpoints from React pages and shared library helpers.
@@ -317,7 +329,9 @@ ReturnEval --> End
 - [services.py:14-566](file://backend/apps/promotions/services.py#L14-L566)
 
 ### Buy 1 Take 1 Quantity Handling
-B1T1 increases the number of printed pieces while preserving the customer’s paid quantity. The service computes delivered quantity, validates the grown basket before applying it, and returns a distinct quote line label showing how many free units are included.
+B1T1 increases the number of printed pieces while preserving the customer's paid quantity. The service computes delivered quantity, validates the grown basket before applying it, and returns a distinct quote line label showing how many free units are included.
+
+**Updated** Enhanced with block-based quantity calculation where customers earn free units in complete blocks of the threshold value. The system now provides three core methods: `b1t1_earned_free_units()` calculates bonus pieces based on purchased quantity, `b1t1_delivered_quantity()` determines total production quantity, and `b1t1_free_units()` computes free units within a delivered basket.
 
 ```mermaid
 flowchart TD
@@ -343,6 +357,45 @@ EvalOk --> |Yes| ReturnDelivered["Return delivered quantity"]
 
 **Section sources**
 - [services.py:313-366](file://backend/apps/promotions/services.py#L313-L366)
+
+### Block-Based Quantity Calculation
+The enhanced Buy 1 Take 1 system now uses sophisticated block-based calculations to determine free units and delivered quantities.
+
+**Updated** New block-based calculation methods provide precise control over promotional quantities:
+
+- **Block Calculation**: Free units are awarded only for complete blocks of purchased items. For example, a "Buy 2 Take 2" promotion gives no free items for single purchases but awards 2 free items for every 2 purchased.
+- **Delivered Quantity Resolution**: The system calculates total production quantity by adding earned free units to purchased quantity, respecting product maximum limits.
+- **Free Units Computation**: The `b1t1_free_units()` method determines how many free units exist within a delivered basket, always returning exactly half of complete blocks.
+
+```mermaid
+flowchart TD
+Start(["Block Calculation"]) --> GetThreshold["Get b1t1_quantity_threshold"]
+GetThreshold --> CalculateBlocks["Calculate complete blocks: floor(purchased / threshold)"]
+CalculateBlocks --> EarnedUnits["Earned units = blocks × threshold"]
+EarnedUnits --> DeliveredCalc["Delivered = purchased + earned"]
+DeliveredCalc --> ApplyMax["Apply product max_quantity constraint"]
+ApplyMax --> FinalResult["Final delivered quantity"]
+```
+
+**Diagram sources**
+- [models.py:114-155](file://backend/apps/promotions/models.py#L114-L155)
+- [services.py:313-366](file://backend/apps/promotions/services.py#L313-L366)
+
+**Section sources**
+- [models.py:114-155](file://backend/apps/promotions/models.py#L114-L155)
+- [services.py:313-366](file://backend/apps/promotions/services.py#L313-L366)
+
+### Migration and Field Clarification
+A new migration enhances the Buy 1 Take 1 functionality with clearer field semantics and improved validation.
+
+**Updated** Migration `0005_alter_promotion_b1t1_quantity_threshold` clarifies the `b1t1_quantity_threshold` field behavior:
+
+- **Enhanced Help Text**: Provides clear explanation that free pieces are added on top of ordered quantity, so shops print them while customers pay only for what they requested.
+- **Validation Constraints**: Maintains positive integer validation with default value of 1.
+- **Semantic Clarity**: Explicitly documents that this field controls how many pieces customers must buy to earn the same number free.
+
+**Section sources**
+- [0005_alter_promotion_b1t1_quantity_threshold.py:1-19](file://backend/apps/promotions/migrations/0005_alter_promotion_b1t1_quantity_threshold.py#L1-L19)
 
 ### Reservation and Redemption Lifecycle
 Reservation is atomic and idempotent. It resolves the promotion and code under lock, evaluates eligibility and budget, creates or updates a redemption record, writes an order promotion snapshot, and records a reserved event. Finalization reuses reservation and releases on failure. Marking redeemed transitions reserved to redeemed and records the event. Releasing transitions reserved to released and records the reason.
@@ -420,6 +473,21 @@ AdminAPI --> Types
 - [HomePage.tsx:150-171](file://frontend/src/pages/HomePage.tsx#L150-L171)
 - [AdminPromotionsPage.tsx:91-118](file://frontend/src/pages/AdminPromotionsPage.tsx#L91-L118)
 
+### Comprehensive Test Coverage
+The test suite provides extensive coverage for all Buy 1 Take 1 scenarios, ensuring robust functionality across different configurations and edge cases.
+
+**Updated** Enhanced test coverage includes:
+
+- **Block-Based Calculations**: Tests verify that free units are calculated correctly for various thresholds (1, 2, 3) and purchased quantities.
+- **Delivered Quantity Validation**: Ensures delivered quantities respect product maximum limits and maintain pricing fairness.
+- **Free Units Computation**: Validates that free units are always exactly half of complete blocks in delivered baskets.
+- **Pricing Integration**: Confirms that Buy 1 Take 1 promotions integrate correctly with the overall pricing system.
+- **API Contract Testing**: Verifies that public and admin APIs properly handle Buy 1 Take 1 promotions.
+- **Edge Case Handling**: Tests cover boundary conditions like zero quantities, maximum limits, and alternative target products.
+
+**Section sources**
+- [tests.py:609-943](file://backend/apps/promotions/tests.py#L609-L943)
+
 ## Dependency Analysis
 The promotions app depends on:
 - `apps.orders.models.Order`: One-to-one redemption linkage and order snapshots.
@@ -453,20 +521,19 @@ Promotions --> PricingPerm["pricing.views.IsShopAdmin"]
 - Keep evaluation pure and side-effect free until reservation; this allows cheap preview without locking.
 - Batch admin listings with select_related/prefetch_related where appropriate to reduce N+1 queries.
 - Avoid repeated SELECT FOR UPDATE outside reservation paths; reserve only when committing a redemption.
-
-[No sources needed since this section provides general guidance]
+- **Updated** Block-based quantity calculations are optimized with simple arithmetic operations that scale efficiently with large quantities.
 
 ## Troubleshooting Guide
 Common errors and their meanings:
 - `promotion_inactive`: The promotion is not currently active or outside its scheduled window.
 - `code_required`: The promotion requires a code but none was supplied.
 - `invalid_code`: The code is missing, inactive, belongs to another promotion, or has reached its redemption limit.
-- `product_not_eligible`: The product or category does not match the promotion’s eligibility rules.
+- `product_not_eligible`: The product or category does not match the promotion's eligibility rules.
 - `quantity_not_eligible`: The order quantity is below the minimum or insufficient to unlock B1T1 blocks.
-- `minimum_spend`: The order subtotal is below the promotion’s minimum spend.
+- `minimum_spend`: The order subtotal is below the promotion's minimum spend.
 - `already_redeemed`: The customer has already used the promotion within the per-customer limit.
 - `promotion_exhausted`: The global redemption limit has been reached.
-- `budget_exhausted`: Reserved budget plus current hold would exceed the promotion’s budget.
+- `budget_exhausted`: Reserved budget plus current hold would exceed the promotion's budget.
 - `redemption_released`: The reservation was previously released and is no longer available.
 
 Resolution tips:
@@ -477,12 +544,13 @@ Resolution tips:
 - Check per-customer and global redemption counters.
 - Review budget usage and reserved amounts.
 - Inspect redemption history for released reasons.
+- **Updated** For Buy 1 Take 1 issues, verify that purchased quantities form complete blocks according to the threshold setting.
 
 **Section sources**
 - [services.py:173-284](file://backend/apps/promotions/services.py#L173-L284)
 - [services.py:385-489](file://backend/apps/promotions/services.py#L385-L489)
 
 ## Conclusion
-The Promotions System provides a robust, auditable, and extensible framework for managing promotional offers in the printing service. Its clear separation of concerns, strong validation, atomic reservation semantics, and historical snapshots make it suitable for high-stakes checkout flows. The Buy 1 Take 1 feature uniquely adjusts production quantities while preserving pricing fairness. With well-defined APIs, admin controls, and analytics events, operators can launch campaigns confidently and track outcomes accurately.
+The Promotions System provides a robust, auditable, and extensible framework for managing promotional offers in the printing service. Its clear separation of concerns, strong validation, atomic reservation semantics, and historical snapshots make it suitable for high-stakes checkout flows. The enhanced Buy 1 Take 1 feature uniquely adjusts production quantities while preserving pricing fairness through sophisticated block-based calculations. With well-defined APIs, admin controls, analytics events, and comprehensive test coverage, operators can launch campaigns confidently and track outcomes accurately.
 
-[No sources needed since this section summarizes without analyzing specific files]
+**Updated** The recent enhancements to the Buy 1 Take 1 system provide more precise control over promotional quantities, improved delivered quantity resolution, and better integration with the overall pricing system, making it easier to create fair and predictable promotional offers.

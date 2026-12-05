@@ -1,0 +1,1 @@
+Full-stack Django + DRF backend and Vite/React frontend for a printing service, exposing catalogue, orders, payments, promotions, printing, and account APIs with schema-validated pre-order validation criteria.

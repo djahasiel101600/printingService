@@ -1,0 +1,6 @@
+- Each Django app under `backend/apps/` mirrors the same file layout (`models.py`, `serializers.py`, `views.py`, `urls.py`, `services.py`, `admin.py`, `migrations/`), keeping request flow uniform across domains.
+- Extensible rule sets are registered as closed dictionaries keyed by string type (e.g. `CRITERION_TYPES`, `CRITERION_CHECKS`, `ALLOWED_MIME_TYPES`, `CHOICES`) rather than using polymorphic models or migrations.
+- JSONField columns that hold structured config use a dedicated validator function attached via `validators=[...]` (see `validate_validation_criteria`, `validate_default_spec`, `validate_cover_image`) instead of ad-hoc `clean()` checks.
+- Human-facing error messages are produced through a `hint` field on failure dataclasses (`CriterionFailure.hint`) and surfaced via `humanize_rules`, separating machine-readable failures from customer copy.
+- Slug generation is centralized in each model's `save()` override, falling back to a numbered suffix when collisions occur, so slugs stay unique without relying on database constraints alone.
+- Business rules that combine product and promotion settings are merged with a strictest-wins strategy (`merge_rules` / `_merge_pair`) rather than letting either side silently override the other.
