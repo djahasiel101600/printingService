@@ -1,1 +1,0 @@
-Top-level deployment orchestrator that builds and runs the Django/DRF backend, Vite/React frontend, PostgreSQL, Redis, Celery workers, and a backup job as one Docker Compose stack behind Cloudflare.

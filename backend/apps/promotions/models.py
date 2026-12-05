@@ -13,6 +13,7 @@ class Promotion(models.Model):
         PERCENTAGE = "percentage", "Percentage discount"
         FIXED_AMOUNT = "fixed_amount", "Fixed amount discount"
         FREE_PRODUCT = "free_product", "Free catalogue product"
+        BUY1TAKE1 = "buy1take1", "Buy 1 Take 1"
 
     class Status(models.TextChoices):
         DRAFT = "draft", "Draft"
@@ -33,6 +34,14 @@ class Promotion(models.Model):
         related_name="free_product_promotions",
     )
     free_quantity = models.PositiveSmallIntegerField(default=1)
+    b1t1_quantity_threshold = models.PositiveSmallIntegerField(
+        default=1,
+        help_text=(
+            "Buy 1 Take 1 only: how many pieces a customer buys to earn the same number "
+            "free (1 = buy one, get one free). An order must contain at least twice this "
+            "quantity before a free block is unlocked."
+        ),
+    )
     eligible_product = models.ForeignKey(
         "catalogue.Product", null=True, blank=True, on_delete=models.PROTECT,
         related_name="eligible_promotions",
@@ -78,6 +87,10 @@ class Promotion(models.Model):
                 name="promotion_fixed_amount_positive",
             ),
             models.CheckConstraint(
+                condition=~Q(benefit_type="buy1take1") | Q(b1t1_quantity_threshold__gte=1),
+                name="promotion_b1t1_threshold_positive",
+            ),
+            models.CheckConstraint(
                 condition=Q(ends_at__isnull=True) | Q(starts_at__isnull=True) | Q(ends_at__gt=models.F("starts_at")),
                 name="promotion_schedule_ordered",
             ),
@@ -96,6 +109,19 @@ class Promotion(models.Model):
                 suffix += 1
             self.slug = candidate
         super().save(*args, **kwargs)
+
+    def b1t1_free_units(self, quantity: int) -> int:
+        """Free pieces an order of ``quantity`` earns under a Buy N Take N offer.
+
+        A qualifying block is ``threshold`` paid pieces plus ``threshold`` free ones,
+        so only complete blocks in the cart are given away: the discount never
+        exceeds half of what the customer ordered. Returns 0 when the order is too
+        small to contain a block, which is also what makes it ineligible.
+        """
+        if self.benefit_type != self.BenefitType.BUY1TAKE1:
+            return 0
+        threshold = max(1, self.b1t1_quantity_threshold or 1)
+        return (max(0, int(quantity)) // (threshold * 2)) * threshold
 
     @property
     def is_live(self) -> bool:

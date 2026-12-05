@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import { PromotionBenefitBadge } from "@/components/PromotionBenefitBadge";
 import { PromotionCountdown } from "@/components/PromotionCountdown";
 import { Button } from "@/components/ui/button";
 import { fetchAllCatalogueProducts } from "@/lib/catalogue";
@@ -170,7 +171,14 @@ export default function HomePage() {
           <div className="flex items-start gap-4">
             <span className="rounded-xl bg-white/15 p-3 ring-1 ring-white/25"><Gift className="h-6 w-6" aria-hidden="true" /></span>
             <div>
-              <p className="pill-gold w-fit">Limited-time offer</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="pill-gold">Limited-time offer</p>
+                {/* Names the gift for Buy 1 Take 1 offers; renders nothing otherwise. */}
+                <PromotionBenefitBadge
+                  benefit_type={activePromotion.benefit_type}
+                  b1t1_quantity_threshold={activePromotion.b1t1_quantity_threshold}
+                />
+              </div>
               <h2 className="mt-2 text-xl font-extrabold text-white">{activePromotion.banner_text || activePromotion.landing_title || activePromotion.name}</h2>
               {/* Ticking urgency in place of the old static "Ends {date}" line; renders
                   nothing when the offer has no expiry to count down to. */}

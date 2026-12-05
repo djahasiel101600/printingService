@@ -85,6 +85,9 @@ EDITABLE_STATUSES = (
 )
 
 
+PROMOTION_LINE_KINDS = ("promotion", "buy1take1")
+
+
 def _quote_lines(quote) -> list[dict]:
     return [line_quote_data(line) for line in quote.lines]
 
@@ -104,11 +107,17 @@ def _quote_response(quote, *, order=None, evaluation=None) -> dict:
         subtotal = order.subtotal
         gross_subtotal = order.gross_subtotal
         discount_total = order.discount_total
-        lines += [line for line in order.quote_breakdown if line.get("kind") == "promotion"]
+        lines += [line for line in order.quote_breakdown if line.get("kind") in PROMOTION_LINE_KINDS]
         applied_promotions = [
             {
                 "id": item.promotion_id,
                 "name": item.name_snapshot,
+                "benefit_type": item.benefit_type_snapshot,
+                # Buy 1 Take 1 details; inert for the other benefit types.
+                "free_units": int((item.snapshot or {}).get("b1t1_free_units") or 0),
+                "b1t1_quantity_threshold": int(
+                    (item.snapshot or {}).get("b1t1_quantity_threshold") or 1
+                ),
                 "discount_amount": item.discount_amount,
                 "discount_peso": item.discount_amount / 100,
             }

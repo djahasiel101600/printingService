@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PromotionBenefitBadge } from "@/components/PromotionBenefitBadge";
 import { apiErrorMessage } from "@/lib/api";
 import type { Quote } from "@/lib/types";
 import { formatPeso } from "@/lib/utils";
@@ -79,7 +80,7 @@ export default function PromotionOrderFields({
           <div className="space-y-2 rounded-xl border border-success/30 bg-success/5 p-3 text-sm">
             {applied.map((item) => (
               <div key={item.id} className="flex items-start justify-between gap-3">
-                <span className="flex items-start gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" /><span><span className="font-medium text-foreground">{item.name}</span><span className="block text-xs text-muted-foreground">Promotion applied</span></span></span>
+                <span className="flex items-start gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" /><span><span className="font-medium text-foreground">{item.name}</span><span className="block text-xs text-muted-foreground">Promotion applied</span><PromotionBenefitBadge benefit_type={item.benefit_type} b1t1_quantity_threshold={item.b1t1_quantity_threshold} free_units={item.free_units} className="mt-1.5" /></span></span>
                 <span className="shrink-0 font-semibold text-success">−{formatPeso(item.discount_peso)}</span>
               </div>
             ))}

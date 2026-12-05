@@ -382,7 +382,7 @@ export interface AdminOrderListItem extends Omit<CustomerOrderListItem, "file_co
 export interface QuoteLine {
   label: string;
   /** Optional for historical custom quote snapshots saved before catalogue mode. */
-  kind?: "custom" | "catalogue" | "promotion";
+  kind?: "custom" | "catalogue" | "promotion" | "buy1take1";
   color_mode: PageColorMode | null;
   pages: number | null;
   copies: number | null;
@@ -415,6 +415,10 @@ export interface AppliedPromotion {
   slug?: string;
   name: string;
   benefit_type?: string;
+  /** Pieces handed away; only sent for the quantity-based benefits. */
+  free_units?: number;
+  /** Buy 1 Take 1 pieces bought per free piece; only sent for that benefit. */
+  b1t1_quantity_threshold?: number;
   discount_amount: number;
   discount_peso: number;
   code?: string;
@@ -431,15 +435,20 @@ export interface OrderPromotionSnapshot {
   created_at: string;
 }
 
+/** Benefit kinds the pricing engine knows how to discount. */
+export type PromotionBenefitType = "percentage" | "fixed_amount" | "free_product" | "buy1take1";
+
 export interface Promotion {
   id: number;
   name: string;
   slug: string;
   description: string;
-  benefit_type: "percentage" | "fixed_amount" | "free_product";
+  benefit_type: PromotionBenefitType;
   value: number;
   free_product: number | null;
   free_quantity: number;
+  /** Buy 1 Take 1: pieces bought per free piece (1 = buy one, get one free). */
+  b1t1_quantity_threshold: number;
   eligible_product: number | null;
   eligible_category: string;
   min_spend: number;

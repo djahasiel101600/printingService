@@ -13,7 +13,15 @@
 - [test_segmentation.py](file://backend/apps/printing/test_segmentation.py)
 - [vite.config.ts](file://frontend/vite.config.ts)
 - [setup.ts](file://frontend/src/test/setup.ts)
+- [PromotionCountdown.tsx](file://frontend/src/components/PromotionCountdown.tsx)
+- [promotion-countdown.test.tsx](file://frontend/src/test/promotion-countdown.test.tsx)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Added a dedicated frontend component testing section for `PromotionCountdown` with live-expiry, pre-launch-start, urgency threshold, accessibility, and cleanup scenarios.
+- Expanded the React Testing Library guidance to include timer mocking, single-fire callback verification, and role-based assertions.
+- Updated the continuous integration and debugging sections to reference the new countdown test patterns.
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -41,6 +49,8 @@ The printing service has a layered backend built on Django and DRF, with Celery 
 graph TB
 subgraph "Frontend"
 FE["Vite + React<br/>Vitest + jsdom"]
+COMP["PromotionCountdown"]
+TESTS["Component Tests"]
 end
 subgraph "Backend"
 API["Django + DRF Views"]
@@ -62,6 +72,7 @@ SVC --> REDIS
 CELERY --> SVC
 EPSON --> EPSON_API
 API --> PAYMONGO
+COMP --> TESTS
 ```
 
 **Diagram sources**
@@ -69,6 +80,8 @@ API --> PAYMONGO
 - [epson.py:188-589](file://backend/apps/printing/epson.py#L188-L589)
 - [services.py:404-502](file://backend/apps/printing/services.py#L404-L502)
 - [views.py:21-267](file://backend/apps/printing/views.py#L21-L267)
+- [PromotionCountdown.tsx:108-280](file://frontend/src/components/PromotionCountdown.tsx#L108-L280)
+- [promotion-countdown.test.tsx:30-184](file://frontend/src/test/promotion-countdown.test.tsx#L30-L184)
 
 **Section sources**
 - [docker-compose.yml:1-318](file://docker-compose.yml#L1-L318)
@@ -80,7 +93,8 @@ The following components are central to testing the printing service:
 - EpsonConnect client and mock state: isolates network calls and simulates job lifecycle.
 - Business services: segment PDFs, create print jobs, enqueue work, reconcile status, handle cancellation and resubmission.
 - API views: expose admin endpoints for Epson device authorization, capability queries, and print job listing/sync.
-- Test suites: unit tests for upload behavior and token payloads, resilience tests for durable workflows, concurrency tests for leases, segmentation tests for mixed color modes.
+- Promotion countdown component: renders live-expiry and pre-launch-start timers with second-by-second ticking, urgency thresholds, accessibility roles, and single-fire callbacks.
+- Test suites: unit tests for upload behavior and token payloads, resilience tests for durable workflows, concurrency tests for leases, segmentation tests for mixed color modes, and component tests for time-driven UI behavior.
 
 Key responsibilities verified by tests:
 - Epson upload payload correctness per OpenAPI specification.
@@ -89,6 +103,7 @@ Key responsibilities verified by tests:
 - Lease-based worker coordination and duplicate prevention.
 - Mixed-page segmentation into mono/color segments respecting duplex and collate rules.
 - Order status aggregation across segments and runs.
+- Live-expiry countdown, pre-launch countdown, compact abbreviation, full unit names for accessibility, ending-soon urgency, unparseable timestamp robustness, missing schedule handling, and interval cleanup on unmount.
 
 **Section sources**
 - [epson.py:1-633](file://backend/apps/printing/epson.py#L1-L633)
@@ -98,6 +113,8 @@ Key responsibilities verified by tests:
 - [test_resilience.py:1-500](file://backend/apps/printing/test_resilience.py#L1-L500)
 - [test_concurrency.py:1-88](file://backend/apps/printing/test_concurrency.py#L1-L88)
 - [test_segmentation.py:1-343](file://backend/apps/printing/test_segmentation.py#L1-L343)
+- [PromotionCountdown.tsx:1-283](file://frontend/src/components/PromotionCountdown.tsx#L1-L283)
+- [promotion-countdown.test.tsx:1-185](file://frontend/src/test/promotion-countdown.test.tsx#L1-L185)
 
 ## Architecture Overview
 The printing workflow spans several stages: order approval triggers print preparation, which creates one or more PrintJob records; each job is claimed by a worker, uploaded to Epson, executed, and polled until completion. Cancellation can be requested at any point before execution completes. Status synchronization aggregates results back to the order.
@@ -120,8 +137,8 @@ Worker->>Service : process_print_job(job_id)
 Service->>Epson : create_job()
 Epson-->>Service : {jobId, uploadUri}
 Service->>Epson : upload_file(uploadUri, content)
-Service->>Epson : execute_job(jobId)
-Service->>Epson : get_job_status(jobId)
+Service->>Epson : execute_job(job_id)
+Service->>Epson : get_job_status(job_id)
 Epson-->>Service : status
 Service->>DB : Update PrintJob & aggregate order status
 ```
@@ -310,6 +327,59 @@ View-->>Admin : {authorization_url, redirect_uri, state}
 - [tests.py:16-67](file://backend/apps/printing/tests.py#L16-L67)
 - [tests.py:203-309](file://backend/apps/printing/tests.py#L203-L309)
 
+### Promotion Countdown Component Testing
+The promotion countdown component drives wall-clock behavior for live-expiry and pre-launch-start scenarios. Its tests pin system time, advance timers deterministically, and assert roles, labels, urgency wording, accessibility output, and cleanup.
+
+```mermaid
+flowchart TD
+Props["is_live, starts_at, ends_at, variant"] --> Resolve["resolveTarget(now)"]
+Resolve --> |Live with ends_at| Ends["Mode ends"]
+Resolve --> |Not live with future starts_at| Starts["Mode starts"]
+Resolve --> |No valid target| None["Render nothing"]
+Ends --> Breakdown["breakdown(ms)"]
+Starts --> Breakdown
+Breakdown --> Units["Days, Hours, Minutes, Seconds"]
+Units --> Urgency["Total < 1 hour?"]
+Urgency --> |Yes| Soon["Ending soon heading"]
+Urgency --> |No| Normal["Offer ends in / Offer starts in"]
+Ends --> Expired["Total <= 0"]
+Expired --> ExpireCallback["Single-fire onExpire"]
+Starts --> Started["Total <= 0"]
+Started --> StartCallback["Single-fire onStart"]
+```
+
+**Diagram sources**
+- [PromotionCountdown.tsx:52-78](file://frontend/src/components/PromotionCountdown.tsx#L52-L78)
+- [PromotionCountdown.tsx:108-180](file://frontend/src/components/PromotionCountdown.tsx#L108-L180)
+- [PromotionCountdown.tsx:182-280](file://frontend/src/components/PromotionCountdown.tsx#L182-L280)
+- [promotion-countdown.test.tsx:30-184](file://frontend/src/test/promotion-countdown.test.tsx#L30-L184)
+
+Testing highlights:
+- Live offers render days, hours, minutes, and seconds until expiry.
+- Second-by-second ticking updates digits without waiting for real time.
+- The days block disappears once less than a day remains.
+- Expired live offers switch to a `role="status"` message and call `onExpire` exactly once.
+- Already-passed expiries are treated as expired rather than running timers.
+- Offers without an expiry render nothing.
+- Compact variants show abbreviated units while keeping full unit names accessible.
+- Less than one hour remaining shows an “Ending soon” urgency heading.
+- Pre-launch offers count down to start and announce launch with a single `onStart` callback.
+- Unavailable past-start promotions remain silent.
+- Unparseable timestamps and missing schedules render nothing.
+- Ticking stays out of the screen-reader stream while absolute deadlines are announced.
+- Intervals are cleaned up on unmount so stale timers do not re-render dead subtrees.
+
+Practical guidance:
+- Use `vi.useFakeTimers()` and `vi.setSystemTime()` to freeze the clock.
+- Advance time with `act(() => vi.advanceTimersByTime(...))`.
+- Assert visible text, roles, and `aria-live` behavior rather than internal state.
+- Verify single-fire callbacks by checking call counts after crossing zero.
+- Confirm cleanup by comparing `vi.getTimerCount()` before and after unmount.
+
+**Section sources**
+- [PromotionCountdown.tsx:1-283](file://frontend/src/components/PromotionCountdown.tsx#L1-L283)
+- [promotion-countdown.test.tsx:1-185](file://frontend/src/test/promotion-countdown.test.tsx#L1-L185)
+
 ### Test Data Management
 - Orders and print jobs are created via shared helpers (`create_order`, `create_print_job`) to keep tests focused on behavior rather than fixtures.
 - For segmentation tests, small PDFs are generated programmatically using PIL and PyPDF to match expected page modes.
@@ -369,10 +439,16 @@ Guidance:
 - Use `@testing-library/react` queries and assertions for behavior-driven tests.
 - Mock fetch/XHR or use MSW if integrating with backend routes in component tests.
 - Keep testTimeout reasonable; current config sets 15 seconds globally.
+- For time-driven components such as `PromotionCountdown`, freeze the clock with fake timers, advance time deterministically, and assert roles, labels, urgency headings, and cleanup behavior.
+- Treat `role="timer"` as a signal that ticking digits are excluded from the accessibility stream, while spoken sentences carry absolute deadlines.
+- Verify single-fire callbacks by asserting call counts after crossing zero rather than relying on timing.
 
 **Section sources**
 - [vite.config.ts:17-23](file://frontend/vite.config.ts#L17-L23)
 - [setup.ts:1-8](file://frontend/src/test/setup.ts#L1-L8)
+- [promotion-countdown.test.tsx:21-28](file://frontend/src/test/promotion-countdown.test.tsx#L21-L28)
+- [promotion-countdown.test.tsx:45-62](file://frontend/src/test/promotion-countdown.test.tsx#L45-L62)
+- [promotion-countdown.test.tsx:164-183](file://frontend/src/test/promotion-countdown.test.tsx#L164-L183)
 
 ### Continuous Integration Setup
 Suggested pipeline steps:
@@ -381,21 +457,21 @@ Suggested pipeline steps:
 - Run unit tests first (fast, no network).
 - Run integration tests with Epson mock mode enabled.
 - Run frontend tests with jsdom and mocked APIs.
+- Include component tests for time-driven UI such as promotion countdowns.
 - Collect coverage reports and enforce thresholds.
 - Lint and type-check both frontend and backend code.
 
 Coverage requirements:
 - Aim for high branch coverage on Epson client and services due to complex error paths.
 - Enforce minimum line coverage thresholds per module.
-- Track regression-prone areas: uploads, token refresh, segmentation, reconciliation.
+- Track regression-prone areas: uploads, token refresh, segmentation, reconciliation, and time-bound UI transitions.
 
 Debugging failing tests:
 - Enable verbose logging and capture request traces for Epson client tests.
 - Inspect cache contents for mock state issues.
 - Use `pytest`/`django.test` markers to isolate slow or flaky tests.
-- For frontend, inspect jsdom console output and network mocks.
-
-[No sources needed since this section provides general guidance]
+- For frontend, inspect jsdom console output, network mocks, and timer counts.
+- When countdown tests fail, check whether fake timers were reset, whether `act` wrapped timer advancement, and whether unmount cleanup removed intervals.
 
 ### Performance Testing and Load Scenarios
 - Use Celery worker concurrency settings to simulate realistic throughput.
@@ -408,8 +484,6 @@ Scenarios:
 - Concurrent workers claiming jobs simultaneously.
 - Intermittent Epson API failures with exponential backoff.
 - Long-running polls with cancellation requests.
-
-[No sources needed since this section provides general guidance]
 
 ## Dependency Analysis
 The printing service depends on:
@@ -443,13 +517,13 @@ Views --> PayMongo["PayMongo"]
 - Exponential backoff prevents thundering herds during transient failures.
 - Lease-based claiming avoids duplicate work under concurrency.
 - Aggregation waits for all segments in the latest run before marking orders ready.
+- Countdown timers use one-second intervals and clean up on unmount to avoid unnecessary re-renders.
 
 Recommendations:
 - Tune `EPSON_RETRY_BASE_SECONDS` and `EPSON_RETRY_MAX_SECONDS` based on observed latency.
 - Monitor retry counts and failure codes to detect persistent issues.
 - Profile PDF segmentation for large documents; consider streaming or chunking where appropriate.
-
-[No sources needed since this section provides general guidance]
+- Avoid long-running effects in component tests; prefer fake timers and explicit advancement.
 
 ## Troubleshooting Guide
 Common issues and resolutions:
@@ -458,19 +532,21 @@ Common issues and resolutions:
 - Jobs stuck in uploading: check reconciliation path and next_retry_at scheduling.
 - Cancellation not taking effect: verify lease invalidation and cancel_requested flag propagation.
 - Frontend tests timing out: increase testTimeout or mock long-running effects.
+- Countdown tests showing stale values: ensure fake timers are active, time is advanced inside `act`, and intervals are cleaned up after unmount.
+- Accessibility assertions failing: confirm `role="timer"` excludes ticking digits from the screen-reader stream and that absolute deadline text is present.
 
 Diagnostic steps:
 - Inspect Epson mock state and cache keys.
 - Review logs for EpsonError codes and safe messages.
 - Validate OpenAPI compliance for upload endpoints.
 - Use scripted Epson clients to replay exact call sequences.
+- For countdown tests, log `vi.getTimerCount()` before and after unmount and assert single-fire callback call counts.
 
 **Section sources**
 - [tests.py:68-201](file://backend/apps/printing/tests.py#L68-L201)
 - [test_resilience.py:74-244](file://backend/apps/printing/test_resilience.py#L74-L244)
 - [epson.py:490-540](file://backend/apps/printing/epson.py#L490-L540)
+- [promotion-countdown.test.tsx:175-183](file://frontend/src/test/promotion-countdown.test.tsx#L175-L183)
 
 ## Conclusion
-The printing service’s testing strategy centers on strong isolation of external dependencies, durable state verification, and comprehensive coverage of edge cases such as mixed-mode segmentation, concurrency, and cancellation. By leveraging Epson mock mode, scripted clients, and robust helper utilities, tests remain fast, deterministic, and aligned with production behavior. Extending coverage to frontend components and integrating performance tests ensures confidence across the entire user journey.
-
-[No sources needed since this section summarizes without analyzing specific files]
+The printing service’s testing strategy centers on strong isolation of external dependencies, durable state verification, and comprehensive coverage of edge cases such as mixed-mode segmentation, concurrency, and cancellation. The addition of a thorough promotion countdown test suite extends confidence to time-driven customer-facing behavior, including live-expiry and pre-launch-start transitions, urgency thresholds, accessibility roles, and cleanup guarantees. By leveraging Epson mock mode, scripted clients, robust helper utilities, and deterministic timer testing, tests remain fast, deterministic, and aligned with production behavior. Extending coverage to frontend components and integrating performance tests ensures confidence across the entire user journey.

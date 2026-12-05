@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
 import { AsyncBoundary } from "@/components/AsyncBoundary";
+import { b1t1BenefitLabel } from "@/components/PromotionBenefitBadge";
 import PromotionForm from "@/components/PromotionForm";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -40,6 +41,7 @@ import { formatDateTime, formatPeso } from "@/lib/utils";
 function benefitLabel(promotion: AdminPromotion): string {
   if (promotion.benefit_type === "percentage") return `${promotion.value}% off`;
   if (promotion.benefit_type === "fixed_amount") return `${formatPeso(promotion.value / 100)} off`;
+  if (promotion.benefit_type === "buy1take1") return b1t1BenefitLabel(promotion.b1t1_quantity_threshold);
   return `${promotion.free_quantity} free product${promotion.free_quantity === 1 ? "" : "s"}`;
 }
 

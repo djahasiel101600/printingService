@@ -25,6 +25,9 @@ export default function QuoteBreakdown({
 
   const muted = tone === "receipt" ? "text-black/60" : "text-muted-foreground";
   const border = tone === "receipt" ? "border-black/10" : "border-border/60";
+  // Both discount kinds subtract money, so they share the success ink and the
+  // minus sign; Buy 1 Take 1 keeps its own label and caption from the API.
+  const isDiscount = (kind?: string) => kind === "promotion" || kind === "buy1take1";
 
   return (
     <div className={cn("space-y-2", className)}>
@@ -38,13 +41,15 @@ export default function QuoteBreakdown({
             className={cn(
               "flex items-start justify-between gap-3 border-b pb-2 last:border-0",
               border,
-              line.kind === "promotion" && "text-success",
+              isDiscount(line.kind) && "text-success",
             )}
           >
             <div className="min-w-0">
               <p className="break-words text-xs font-medium">{baseLabel(line.label)}</p>
               <p className={cn("mt-0.5 text-[11px]", muted)}>
-                {line.kind === "promotion" ? (
+                {line.kind === "buy1take1" ? (
+                  "Free pieces included"
+                ) : line.kind === "promotion" ? (
                   "Discount applied"
                 ) : line.kind === "catalogue" ? (
                   <>
@@ -62,7 +67,7 @@ export default function QuoteBreakdown({
               </p>
             </div>
             <span className="shrink-0 text-xs font-semibold tabular-nums">
-              {line.kind === "promotion" && line.amount_peso < 0
+              {isDiscount(line.kind) && line.amount_peso < 0
                 ? `−${formatPeso(Math.abs(line.amount_peso))}`
                 : formatPeso(line.amount_peso)}
             </span>

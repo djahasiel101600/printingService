@@ -28,6 +28,7 @@ from apps.promotions.services import (
     evaluate_promotion,
     finalize_order_promotion,
     mark_order_promotion_redeemed,
+    promotion_line,
     release_order_promotion,
     reserve_order_promotion,
 )
@@ -601,4 +602,232 @@ class PromotionCriteriaTests(PromotionTestCase):
         self.assertEqual(response.status_code, 200)
         row = next(item for item in response.json() if item["id"] == promotion.pk)
         self.assertEqual(row["validation_criteria"], promotion.validation_criteria)
+        self.assertEqual(row["benefit_type"], promotion.benefit_type)
+        self.assertEqual(row["b1t1_quantity_threshold"], promotion.b1t1_quantity_threshold)
+
+
+class Buy1Take1Tests(PromotionTestCase):
+    """Buy N Take N: every complete paid/free block subtracts the free pieces."""
+
+    def setUp(self):
+        self.api = APIClient()
+        self.admin_client = APIClient()
+        self.admin_client.force_authenticate(user=self.admin)
+
+    def b1t1(self, **overrides):
+        values = {
+            "name": "Buy 1 Take 1 ID pictures",
+            "benefit_type": Promotion.BenefitType.BUY1TAKE1,
+            "value": 0,
+            "status": Promotion.Status.ACTIVE,
+            "eligible_product": self.product,
+        }
+        values.update(overrides)
+        return self.promotion(**values)
+
+    def quantity_order(self, promotion, quantity):
+        order = self.order(promotion=promotion, user=self.customer)
+        order.product_quantity = quantity
+        order.save(update_fields=["product_quantity"])
+        return order
+
+    # -- the free-unit rule ----------------------------------------------------
+
+    def test_free_units_count_complete_blocks_only(self):
+        promotion = self.b1t1()
+        self.assertEqual(
+            [promotion.b1t1_free_units(quantity) for quantity in (0, 1, 2, 3, 4, 5, 9, 10)],
+            [0, 0, 1, 1, 2, 2, 4, 5],
+        )
+        buy_two = self.b1t1(name="Buy 2 Take 2", b1t1_quantity_threshold=2)
+        self.assertEqual(
+            [buy_two.b1t1_free_units(quantity) for quantity in (3, 4, 5, 7, 8, 9)],
+            [0, 2, 2, 2, 4, 4],
+        )
+        # Only Buy 1 Take 1 offers hand pieces out this way.
+        self.assertEqual(self.promotion().b1t1_free_units(10), 0)
+
+    # -- pricing ---------------------------------------------------------------
+
+    def test_happy_path_subtracts_the_free_pieces(self):
+        promotion = self.b1t1()
+        evaluation = evaluate_promotion(
+            identifier=promotion.slug,
+            gross_subtotal=12000,
+            product=self.product,
+            product_quantity=4,
+        )
+        self.assertEqual((evaluation.discount_amount, evaluation.budget_hold), (6000, 6000))
+        payload = evaluation.as_dict()
+        self.assertEqual(payload["benefit_type"], "buy1take1")
+        self.assertEqual(payload["free_units"], 2)
+        self.assertEqual(payload["b1t1_quantity_threshold"], 1)
+        line = promotion_line(evaluation)
+        self.assertEqual(line["kind"], "buy1take1")
+        self.assertEqual(line["label"], "Buy 1 Take 1 — 2 free")
+        self.assertEqual(line["amount"], -6000)
+
+    def test_threshold_not_met_and_missing_product_are_rejected(self):
+        promotion = self.b1t1()
+        with self.assertRaises(PromotionError) as raised:
+            evaluate_promotion(
+                identifier=promotion.slug, gross_subtotal=3000,
+                product=self.product, product_quantity=1,
+            )
+        self.assertEqual(raised.exception.code, "quantity_not_eligible")
+        self.assertIn("Buy 1 to get 1 free", raised.exception.detail)
+        self.assertIn("add 1 more piece", raised.exception.detail)
+
+        buy_two = self.b1t1(name="Buy 2 Take 2", b1t1_quantity_threshold=2)
+        with self.assertRaises(PromotionError) as raised:
+            evaluate_promotion(
+                identifier=buy_two.slug, gross_subtotal=9000,
+                product=self.product, product_quantity=3,
+            )
+        self.assertEqual(raised.exception.code, "quantity_not_eligible")
+        self.assertIn("Buy 2 to get 2 free", raised.exception.detail)
+        self.assertIn("add 1 more piece", raised.exception.detail)
+
+        unpriced = self.b1t1(name="Bulk buy", eligible_product=None)
+        with self.assertRaises(PromotionError) as raised:
+            evaluate_promotion(identifier=unpriced.slug, gross_subtotal=5000, product_quantity=4)
+        self.assertEqual(raised.exception.code, "product_not_eligible")
+
+    def test_alternative_target_product_prices_the_gift(self):
+        promotion = self.b1t1(free_product=self.other_product)
+        evaluation = evaluate_promotion(
+            identifier=promotion.slug, gross_subtotal=12000, product=self.product, product_quantity=4,
+        )
+        self.assertEqual(evaluation.discount_amount, 3000)
+
+    def test_existing_rules_still_gate_the_offer(self):
+        cases = [
+            ({"min_quantity": 6}, 4, 12000, "quantity_not_eligible"),
+            ({"min_spend": 20000}, 4, 12000, "minimum_spend"),
+            ({"eligible_product": None, "eligible_category": "Photos"}, 4, 12000, "product_not_eligible"),
+            ({"budget_amount": 2000}, 4, 12000, "budget_exhausted"),
+        ]
+        for overrides, quantity, gross, code in cases:
+            with self.subTest(**overrides):
+                promotion = self.b1t1(name=f"Gated {code}", **overrides)
+                with self.assertRaises(PromotionError) as raised:
+                    evaluate_promotion(
+                        identifier=promotion.slug, gross_subtotal=gross,
+                        product=self.product, product_quantity=quantity,
+                    )
+                self.assertEqual(raised.exception.code, code)
+
+        # A budget that covers the blocks is spent exactly.
+        promotion = self.b1t1(name="Budgeted buy", budget_amount=6000)
+        evaluation = evaluate_promotion(
+            identifier=promotion.slug, gross_subtotal=12000, product=self.product, product_quantity=4,
+        )
+        self.assertEqual(evaluation.discount_amount, 6000)
+        self.assertEqual(evaluation.budget_hold, 6000)
+
+    def test_discount_is_clamped_to_the_gross_subtotal(self):
+        promotion = self.b1t1()
+        evaluation = evaluate_promotion(
+            identifier=promotion.slug, gross_subtotal=4000, product=self.product, product_quantity=4,
+        )
+        self.assertEqual(evaluation.discount_amount, 4000)
+
+    def test_other_benefit_types_keep_the_generic_promotion_line(self):
+        cases = [
+            {"value": 10},
+            {"benefit_type": Promotion.BenefitType.FIXED_AMOUNT, "value": 500},
+            {
+                "benefit_type": Promotion.BenefitType.FREE_PRODUCT, "value": 0,
+                "free_product": self.product, "free_quantity": 1,
+            },
+        ]
+        for index, overrides in enumerate(cases):
+            promotion = self.promotion(name=f"Unchanged offer {index}", **overrides)
+            evaluation = evaluate_promotion(
+                identifier=promotion.slug, gross_subtotal=3000, product=self.product, product_quantity=1,
+            )
+            line = promotion_line(evaluation)
+            self.assertEqual(line["kind"], "promotion")
+            self.assertEqual(line["label"], f"Promotion: {promotion.name}")
+
+    # -- reservation and historical quotes --------------------------------------
+
+    def test_reserved_order_reports_the_buy1take1_line_after_repricing(self):
+        promotion = self.b1t1()
+        order = self.quantity_order(promotion, 4)
+        reserve_order_promotion(order, gross_subtotal=12000)
+        reprice_order(order)
+        self.assertEqual((order.gross_subtotal, order.discount_total, order.subtotal), (12000, 6000, 6000))
+
+        snapshot = OrderPromotion.objects.get(order=order)
+        self.assertEqual(snapshot.benefit_type_snapshot, "buy1take1")
+        self.assertEqual(snapshot.snapshot["b1t1_quantity_threshold"], 1)
+        self.assertEqual(snapshot.snapshot["b1t1_free_units"], 2)
+
+        line = order.quote_breakdown[-1]
+        self.assertEqual(line["kind"], "buy1take1")
+        self.assertEqual(line["label"], "Buy 1 Take 1 — 2 free")
+        self.assertEqual(line["amount"], -6000)
+
+        # The threshold survives later edits to the promotion itself.
+        promotion.b1t1_quantity_threshold = 3
+        promotion.save(update_fields=["b1t1_quantity_threshold"])
+        reprice_order(order)
+        self.assertEqual(order.quote_breakdown[-1]["label"], "Buy 1 Take 1 — 2 free")
+
+    # -- API surfaces -----------------------------------------------------------
+
+    def test_public_quote_exposes_the_buy1take1_line_and_applied_promotion(self):
+        promotion = self.b1t1()
+        response = self.api.post("/api/orders/quote/", {
+            "order_mode": "catalogue",
+            "product_id": self.product.pk,
+            "product_quantity": 4,
+            "promotion": promotion.slug,
+        }, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        self.assertEqual(body["gross_subtotal"], 12000)
+        self.assertEqual(body["discount_total"], 6000)
+        self.assertEqual(body["subtotal"], 6000)
+        self.assertEqual(body["lines"][-1]["kind"], "buy1take1")
+        self.assertEqual(body["lines"][-1]["label"], "Buy 1 Take 1 — 2 free")
+        applied = body["applied_promotions"][0]
+        self.assertEqual(applied["benefit_type"], "buy1take1")
+        self.assertEqual(applied["free_units"], 2)
+        self.assertEqual(applied["b1t1_quantity_threshold"], 1)
+
+    def test_public_quote_reports_the_shortfall_when_the_block_is_incomplete(self):
+        promotion = self.b1t1()
+        response = self.api.post("/api/orders/quote/", {
+            "order_mode": "catalogue",
+            "product_id": self.product.pk,
+            "product_quantity": 1,
+            "promotion": promotion.slug,
+        }, format="json")
+        self.assertEqual(response.status_code, 409, response.content)
+        body = response.json()
+        self.assertEqual(body["code"], "quantity_not_eligible")
+        self.assertIn("add 1 more piece", body["detail"])
+
+    def test_admin_serializer_round_trips_the_threshold(self):
+        created = self.admin_client.post("/api/admin/promotions/", {
+            "name": "Admin buy one",
+            "benefit_type": "buy1take1",
+            "value": 0,
+            "status": "active",
+            "b1t1_quantity_threshold": 2,
+        }, format="json")
+        self.assertEqual(created.status_code, 201, created.content)
+        self.assertEqual(created.json()["b1t1_quantity_threshold"], 2)
+
+        invalid = self.admin_client.post("/api/admin/promotions/", {
+            "name": "Broken buy one",
+            "benefit_type": "buy1take1",
+            "value": 0,
+            "status": "active",
+            "b1t1_quantity_threshold": 0,
+        }, format="json")
+        self.assertEqual(invalid.status_code, 400, invalid.content)
+        self.assertIn("b1t1_quantity_threshold", invalid.json())
 

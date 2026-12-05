@@ -3,9 +3,11 @@
 <cite>
 **Referenced Files in This Document**
 - [HomePage.tsx](file://frontend/src/pages/HomePage.tsx)
+- [PromotionCountdown.tsx](file://frontend/src/components/PromotionCountdown.tsx)
 - [button.tsx](file://frontend/src/components/ui/button.tsx)
 - [catalogue.ts](file://frontend/src/lib/catalogue.ts)
 - [promotions.ts](file://frontend/src/lib/promotions.ts)
+- [types.ts](file://frontend/src/lib/types.ts)
 - [utils.ts](file://frontend/src/lib/utils.ts)
 - [tailwind.config.js](file://frontend/tailwind.config.js)
 - [index.css](file://frontend/src/index.css)
@@ -13,10 +15,10 @@
 
 ## Update Summary
 **Changes Made**
-- Updated branding system documentation to reflect new brand gradients, gold accents, and consistent component styling
-- Added detailed coverage of brand CSS classes and design tokens
-- Enhanced documentation of the visual design system integration
-- Updated component styling references to include brand-specific implementations
+- Updated promotional banner integration to use the new PromotionCountdown component for live urgency indicators
+- Added detailed coverage of the PromotionCountdown component functionality and its integration with active promotions
+- Enhanced documentation of the dynamic deadline display system using starts_at, ends_at, and is_live fields
+- Updated component styling references to include brand-specific implementations with countdown integration
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -31,11 +33,11 @@
 10. [Conclusion](#conclusion)
 
 ## Introduction
-This document explains the HomePage component, the main landing page for the printing service. It covers the hero section with shop information and call-to-action buttons, the "How it works" four-step guide, promotional banner integration, catalogue services showcase, data fetching patterns using React Query, responsive design with Tailwind CSS, embedded walkthrough video, shop location display with Google Maps embed, sample order slip visualization, and accessibility features including ARIA labels and semantic HTML structure. The component now incorporates a comprehensive brand system featuring royal blue gradients, gold accents, and consistent design tokens throughout the interface.
+This document explains the HomePage component, the main landing page for the printing service. It covers the hero section with shop information and call-to-action buttons, the "How it works" four-step guide, promotional banner integration with live countdown timers, catalogue services showcase, data fetching patterns using React Query, responsive design with Tailwind CSS, embedded walkthrough video, shop location display with Google Maps embed, sample order slip visualization, and accessibility features including ARIA labels and semantic HTML structure. The component now incorporates a comprehensive brand system featuring royal blue gradients, gold accents, and consistent design tokens throughout the interface, along with dynamic promotion countdown functionality.
 
 ## Project Structure
 The HomePage is a single-page React component that composes several sections:
-- Promotional banner (conditional)
+- Promotional banner with live countdown (conditional)
 - Hero section with shop info and CTAs
 - "How it works" steps with an embedded walkthrough video
 - Catalogue services showcase
@@ -53,19 +55,22 @@ B --> G["/promotions/active/"]
 C --> H["/catalogue/products/"]
 D --> I["Brand system<br/>gradients, gold accents"]
 E --> J["CSS variables<br/>brand tokens"]
+B --> K["PromotionCountdown<br/>live urgency indicator"]
+K --> L["starts_at, ends_at, is_live"]
 ```
 
 **Diagram sources**
 - [HomePage.tsx:149-160](file://frontend/src/pages/HomePage.tsx#L149-L160)
 - [promotions.ts:45-48](file://frontend/src/lib/promotions.ts#L45-L48)
 - [catalogue.ts:79-89](file://frontend/src/lib/catalogue.ts#L79-L89)
-- [button.tsx:16-22](file://frontend/src/components/ui/button.tsx#L16-L22)
+- [button.tsx:16-22](file://frontend/src/components/ui/button.tsx#L16-22)
+- [PromotionCountdown.tsx:108-148](file://frontend/src/components/PromotionCountdown.tsx#L108-L148)
 
 **Section sources**
-- [HomePage.tsx:1-561](file://frontend/src/pages/HomePage.tsx#L1-L561)
+- [HomePage.tsx:1-570](file://frontend/src/pages/HomePage.tsx#L1-L570)
 
 ## Core Components
-- Promotional banner: Displays the first active promotion if available, linking to its offer page with brand gradient styling.
+- Promotional banner: Displays the first active promotion if available, linking to its offer page with brand gradient styling and a live countdown timer showing urgency based on promotion deadlines.
 - Hero section: Headline, description, primary and secondary CTAs, assurance list, and shop location text. Includes a decorative sample order slip with brand styling.
 - How it works: Four ordered steps with icons and descriptions; includes a sticky walkthrough video panel with brand gradient step indicators.
 - Catalogue services: Grid of product cards fetched via React Query, with featured highlighting, pricing, and quick-order links using brand shadows and borders.
@@ -77,16 +82,17 @@ Key implementation highlights:
 - Responsive layout relies on Tailwind utility classes and theme tokens defined in CSS variables.
 - Accessibility is addressed through ARIA attributes, semantic elements, and descriptive titles.
 - Brand system integration provides consistent visual language across all components.
+- Live promotion countdowns provide real-time urgency indicators with automatic expiration handling.
 
 **Section sources**
-- [HomePage.tsx:149-561](file://frontend/src/pages/HomePage.tsx#L149-L561)
+- [HomePage.tsx:149-570](file://frontend/src/pages/HomePage.tsx#L149-L570)
 
 ## Architecture Overview
 The HomePage orchestrates UI composition and data fetching. It consumes two external services:
 - Promotions API for active promotions
 - Catalogue API for all products
 
-It renders conditional content based on loading and error states, and integrates third-party resources (walkthrough video and Google Maps). The component leverages a comprehensive brand system for consistent visual styling.
+It renders conditional content based on loading and error states, integrates third-party resources (walkthrough video and Google Maps), and displays live countdown timers for active promotions. The component leverages a comprehensive brand system for consistent visual styling.
 
 ```mermaid
 sequenceDiagram
@@ -96,24 +102,28 @@ participant RQ as "React Query"
 participant Promo as "Promotions API"
 participant Cat as "Catalogue API"
 participant Brand as "Brand System"
+participant Countdown as "PromotionCountdown"
 User->>HP : Navigate to Home
 HP->>RQ : useQuery("active-promotions")
 RQ->>Promo : GET /promotions/active/
 Promo-->>RQ : Promotion[]
 RQ-->>HP : promotionsQuery.data
+HP->>Countdown : Render with starts_at, ends_at, is_live
+Countdown-->>HP : Live countdown display
 HP->>RQ : useQuery(["catalogue-products","all"])
 RQ->>Cat : GET /catalogue/products/?page=...
 Cat-->>RQ : Paginated<CatalogueProduct>[]
 RQ-->>HP : catalogueProducts
 HP->>Brand : Apply brand gradients, gold accents
 Brand-->>HP : Consistent styling tokens
-HP-->>User : Render branded banner, hero, steps, catalogue, map, CTA
+HP-->>User : Render branded banner with countdown, hero, steps, catalogue, map, CTA
 ```
 
 **Diagram sources**
 - [HomePage.tsx:149-160](file://frontend/src/pages/HomePage.tsx#L149-L160)
 - [promotions.ts:45-48](file://frontend/src/lib/promotions.ts#L45-L48)
 - [catalogue.ts:79-89](file://frontend/src/lib/catalogue.ts#L79-L89)
+- [PromotionCountdown.tsx:108-148](file://frontend/src/components/PromotionCountdown.tsx#L108-L148)
 - [index.css:79-179](file://frontend/src/index.css#L79-L179)
 
 ## Detailed Component Analysis
@@ -141,7 +151,7 @@ Responsive behavior:
 **Updated** The hero section now uses the brand gradient system with `brand-gradient` class and includes gold accent typography for key messaging.
 
 **Section sources**
-- [HomePage.tsx:181-259](file://frontend/src/pages/HomePage.tsx#L181-L259)
+- [HomePage.tsx:181-267](file://frontend/src/pages/HomePage.tsx#L181-L267)
 
 ### Sample Order Slip Visualization
 - Renders a stylized paper stack with a tear line and a checklist of progress milestones.
@@ -170,22 +180,31 @@ Accessibility:
 **Updated** Step indicators now use the brand gradient system for consistent visual hierarchy.
 
 **Section sources**
-- [HomePage.tsx:259-317](file://frontend/src/pages/HomePage.tsx#L259-L317)
+- [HomePage.tsx:270-326](file://frontend/src/pages/HomePage.tsx#L270-L326)
 
-### Promotional Banner Integration
+### Promotional Banner Integration with Live Countdown
 - Fetches active promotions via React Query.
 - If at least one exists, shows a prominent banner linking to the offer page.
-- Displays banner text or fallback title and end date formatted for locale.
+- **Updated** Now uses the PromotionCountdown component to display a live urgency indicator instead of a static 'Ends {date}' string.
+- The countdown displays real-time remaining time based on activePromotion.starts_at, ends_at, and is_live fields.
+- Renders nothing when no deadline exists or when the promotion has no expiry.
 - Uses brand gradient background with gold accent text.
 
 Data fetching pattern:
 - Single query key ["active-promotions"]
 - retry: false to avoid repeated failed attempts
 
-**Updated** The promotional banner now incorporates brand gradient styling and gold accent colors for enhanced visual appeal.
+Countdown functionality:
+- Supports both countdown to end date (for live offers) and countdown to start date (for pre-launch teasers)
+- Automatically handles urgency states with gold accents and pulse animations
+- Provides accessible screen reader announcements for time changes
+- Handles expiration gracefully with appropriate status messages
+
+**Updated** The promotional banner now incorporates the PromotionCountdown component for live urgency indicators, brand gradient styling, and gold accent colors for enhanced visual appeal.
 
 **Section sources**
-- [HomePage.tsx:149-180](file://frontend/src/pages/HomePage.tsx#L149-L180)
+- [HomePage.tsx:149-188](file://frontend/src/pages/HomePage.tsx#L149-L188)
+- [PromotionCountdown.tsx:108-148](file://frontend/src/components/PromotionCountdown.tsx#L108-L148)
 - [promotions.ts:45-48](file://frontend/src/lib/promotions.ts#L45-L48)
 
 ### Catalogue Services Showcase
@@ -209,7 +228,7 @@ Accessibility:
 **Updated** Product cards now use brand shadows, borders, and hover effects for consistent visual treatment.
 
 **Section sources**
-- [HomePage.tsx:317-427](file://frontend/src/pages/HomePage.tsx#L317-L427)
+- [HomePage.tsx:328-436](file://frontend/src/pages/HomePage.tsx#L328-L436)
 - [catalogue.ts:79-89](file://frontend/src/lib/catalogue.ts#L79-L89)
 - [utils.ts:8-13](file://frontend/src/lib/utils.ts#L8-L13)
 
@@ -229,7 +248,7 @@ Accessibility:
 - External link includes sr-only text indicating new tab
 
 **Section sources**
-- [HomePage.tsx:429-531](file://frontend/src/pages/HomePage.tsx#L429-L531)
+- [HomePage.tsx:438-540](file://frontend/src/pages/HomePage.tsx#L438-L540)
 
 ### Closing Call-to-Action
 - Simple section encouraging users to start an order.
@@ -239,7 +258,7 @@ Accessibility:
 **Updated** The closing CTA now uses the brand gradient system with gold accent button styling.
 
 **Section sources**
-- [HomePage.tsx:533-559](file://frontend/src/pages/HomePage.tsx#L533-L559)
+- [HomePage.tsx:542-567](file://frontend/src/pages/HomePage.tsx#L542-L567)
 
 ## Brand System Integration
 
@@ -301,6 +320,7 @@ The Button component integrates seamlessly with the brand system:
 - Brand System:
   - CSS custom properties define color palette
   - Reusable component classes ensure visual consistency
+- **Updated** PromotionCountdown: Provides live countdown functionality with urgency indicators and accessibility features.
 
 ```mermaid
 graph LR
@@ -310,11 +330,13 @@ HP --> UT["utils.ts"]
 HP --> BTN["button.tsx"]
 HP --> TW["tailwind.config.js"]
 HP --> CSS["index.css"]
+HP --> PD["PromotionCountdown.tsx"]
 PQ --> API["/promotions/active/"]
 PC --> API2["/catalogue/products/"]
 BTN --> BRAND["Brand System"]
 CSS --> BRAND
 TW --> BRAND
+PD --> BRAND
 ```
 
 **Diagram sources**
@@ -323,6 +345,7 @@ TW --> BRAND
 - [catalogue.ts:79-89](file://frontend/src/lib/catalogue.ts#L79-L89)
 - [utils.ts:1-13](file://frontend/src/lib/utils.ts#L1-L13)
 - [button.tsx:16-22](file://frontend/src/components/ui/button.tsx#L16-L22)
+- [PromotionCountdown.tsx:1-283](file://frontend/src/components/PromotionCountdown.tsx#L1-L283)
 - [tailwind.config.js:1-86](file://frontend/tailwind.config.js#L1-L86)
 - [index.css:1-207](file://frontend/src/index.css#L1-L207)
 
@@ -332,6 +355,7 @@ TW --> BRAND
 - [catalogue.ts:1-162](file://frontend/src/lib/catalogue.ts#L1-L162)
 - [utils.ts:1-30](file://frontend/src/lib/utils.ts#L1-L30)
 - [button.tsx:1-55](file://frontend/src/components/ui/button.tsx#L1-L55)
+- [PromotionCountdown.tsx:1-283](file://frontend/src/components/PromotionCountdown.tsx#L1-L283)
 - [tailwind.config.js:1-86](file://frontend/tailwind.config.js#L1-L86)
 - [index.css:1-207](file://frontend/src/index.css#L1-L207)
 
@@ -347,6 +371,10 @@ TW --> BRAND
 - Rendering efficiency:
   - Skeleton loaders shown during catalogue loading
   - Conditional rendering avoids unnecessary DOM for empty promotions
+- **Updated** Countdown optimization:
+  - PromotionCountdown uses memoized target resolution to prevent unnecessary re-renders
+  - Timer intervals are properly cleaned up to prevent memory leaks
+  - Urgency calculations are optimized with threshold-based updates
 - Brand system optimization:
   - CSS custom properties enable efficient theme switching
   - Reusable brand classes reduce CSS bloat
@@ -358,6 +386,11 @@ TW --> BRAND
 - Promotions not showing:
   - Verify /promotions/active/ returns data
   - Check query key ["active-promotions"] and network tab for errors
+- **Updated** Countdown not displaying:
+  - Ensure activePromotion has valid starts_at or ends_at timestamps
+  - Verify is_live flag is correctly set by backend
+  - Check that PromotionCountdown receives proper props (variant="compact", className="mt-2")
+  - Confirm that the component renders nothing when no deadline exists (expected behavior)
 - Catalogue section missing:
   - Confirm /catalogue/products/ responds with results
   - Ensure pagination logic does not break due to unexpected response shape
@@ -374,11 +407,13 @@ TW --> BRAND
 
 **Section sources**
 - [HomePage.tsx:149-160](file://frontend/src/pages/HomePage.tsx#L149-L160)
+- [HomePage.tsx:175-183](file://frontend/src/pages/HomePage.tsx#L175-L183)
+- [PromotionCountdown.tsx:108-148](file://frontend/src/components/PromotionCountdown.tsx#L108-L148)
 - [HomePage.tsx:301-313](file://frontend/src/pages/HomePage.tsx#L301-L313)
 - [HomePage.tsx:515-525](file://frontend/src/pages/HomePage.tsx#L515-L525)
 - [index.css:6-54](file://frontend/src/index.css#L6-L54)
 
 ## Conclusion
-The HomePage component delivers a cohesive, accessible, and responsive landing experience with a comprehensive brand system integration. It integrates live promotions and catalogue data through React Query, showcases the ordering process with clear steps and a walkthrough video, and provides practical shop location information with both an image and an embedded map. The component now features a sophisticated brand system with royal blue gradients, gold accents, and consistent design tokens that create a professional and recognizable visual identity. The codebase leverages Tailwind CSS, CSS custom properties, and semantic tokens for consistent theming while maintaining strong accessibility practices throughout. The brand system ensures visual consistency across all components while providing flexibility for future design updates.
+The HomePage component delivers a cohesive, accessible, and responsive landing experience with a comprehensive brand system integration. It integrates live promotions and catalogue data through React Query, showcases the ordering process with clear steps and a walkthrough video, and provides practical shop location information with both an image and an embedded map. The component now features a sophisticated brand system with royal blue gradients, gold accents, and consistent design tokens that create a professional and recognizable visual identity. The codebase leverages Tailwind CSS, CSS custom properties, and semantic tokens for consistent theming while maintaining strong accessibility practices throughout. The addition of the PromotionCountdown component provides dynamic, real-time urgency indicators for active promotions, enhancing user engagement through live countdown functionality that automatically handles expiration states and provides accessible announcements. The brand system ensures visual consistency across all components while providing flexibility for future design updates.
 
 [No sources needed since this section summarizes without analyzing specific files]

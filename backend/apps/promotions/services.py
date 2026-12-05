@@ -27,7 +27,7 @@ class PromotionEvaluation:
     snapshot: dict
 
     def as_dict(self) -> dict:
-        return {
+        payload = {
             "id": self.promotion.pk,
             "slug": self.promotion.slug,
             "name": self.promotion.name,
@@ -36,6 +36,13 @@ class PromotionEvaluation:
             "discount_peso": self.discount_amount / 100,
             "code": self.code.code if self.code else "",
         }
+        # Pieces handed away, so checkout can say "2 free" next to the discount.
+        if self.promotion.benefit_type == Promotion.BenefitType.BUY1TAKE1:
+            payload["free_units"] = int(self.snapshot.get("b1t1_free_units") or 0)
+            payload["b1t1_quantity_threshold"] = max(1, self.promotion.b1t1_quantity_threshold or 1)
+        elif self.promotion.benefit_type == Promotion.BenefitType.FREE_PRODUCT:
+            payload["free_units"] = int(self.promotion.free_quantity or 0)
+        return payload
 
 
 def record_event(*, promotion, event_type, order=None, user=None, utm=None, metadata=None):
@@ -110,20 +117,52 @@ def _quantity_for(*, order=None, product_quantity=None):
     return int(order.product_quantity or 0) if order is not None else 0
 
 
-def _budget_hold(promotion: Promotion, order: Order) -> int:
+def _unit_price_centavos(order, product) -> int:
+    """What the shop charges for one piece, preferring the order's snapshot."""
+    if order is not None and order.product_unit_price_snapshot is not None:
+        return int(order.product_unit_price_snapshot)
+    return int(product.price) if product is not None else 0
+
+
+def _gift_piece_centavos(promotion: Promotion, order, product) -> int:
+    """Price of one gifted piece.
+
+    Buy 1 Take 1 can point ``free_product`` at a different catalogue item, in which
+    case that product's price is what gets subtracted. Every other quantity-based
+    benefit gives away the very piece the customer ordered.
+    """
+    if (
+        promotion.benefit_type == Promotion.BenefitType.BUY1TAKE1
+        and promotion.free_product_id is not None
+        and promotion.free_product is not None
+    ):
+        return int(promotion.free_product.price)
+    return _unit_price_centavos(order, product)
+
+
+def _gift_units(promotion: Promotion, quantity: int) -> int:
+    """Pieces the quantity-based benefits hand out for an order of ``quantity``."""
+    if promotion.benefit_type == Promotion.BenefitType.BUY1TAKE1:
+        return promotion.b1t1_free_units(quantity)
+    return int(promotion.free_quantity or 0)
+
+
+def _gift_centavos(promotion: Promotion, order, product, quantity: int) -> int:
+    return _gift_units(promotion, quantity) * _gift_piece_centavos(promotion, order, product)
+
+
+def _budget_hold(
+    promotion: Promotion, order: Order, *, product=None, quantity: int | None = None,
+) -> int:
     if promotion.budget_amount is None:
         return 0
     if promotion.benefit_type == Promotion.BenefitType.PERCENTAGE:
         return promotion.budget_amount
     if promotion.benefit_type == Promotion.BenefitType.FIXED_AMOUNT:
         return min(promotion.value, promotion.budget_amount)
-    product = _product_for(order=order)
-    unit_price = (
-        order.product_unit_price_snapshot
-        if order is not None and order.product_unit_price_snapshot is not None
-        else product.price if product is not None else 0
-    )
-    return min(unit_price * promotion.free_quantity, promotion.budget_amount)
+    product = _product_for(order=order, product=product)
+    quantity = _quantity_for(order=order, product_quantity=quantity)
+    return min(_gift_centavos(promotion, order, product, quantity), promotion.budget_amount)
 
 
 def _evaluate_locked(
@@ -164,6 +203,20 @@ def _evaluate_locked(
             raise PromotionError("product_not_eligible", "This offer applies only to the featured free product.")
         if quantity < promotion.free_quantity:
             raise PromotionError("quantity_not_eligible", "Add the qualifying quantity to use this offer.")
+    if promotion.benefit_type == Promotion.BenefitType.BUY1TAKE1:
+        # The gift is a per-piece one, so it needs a catalogue piece to price.
+        if product is None:
+            raise PromotionError(
+                "product_not_eligible", "This offer applies to catalogue products priced per piece.",
+            )
+        threshold = max(1, promotion.b1t1_quantity_threshold or 1)
+        if quantity < threshold * 2:
+            missing = threshold * 2 - quantity
+            raise PromotionError(
+                "quantity_not_eligible",
+                f"Buy {threshold} to get {threshold} free — add {missing} more "
+                f"{'piece' if missing == 1 else 'pieces'} to unlock the free ones.",
+            )
     if promotion.min_quantity > 1 and quantity < promotion.min_quantity:
         raise PromotionError("quantity_not_eligible", "The order does not meet the minimum quantity.")
     if gross_subtotal is not None and gross_subtotal < promotion.min_spend:
@@ -188,7 +241,7 @@ def _evaluate_locked(
 
     if gross_subtotal is None:
         discount = 0
-        hold = _budget_hold(promotion, order)
+        hold = _budget_hold(promotion, order, product=product, quantity=quantity)
     else:
         gross_subtotal = max(0, int(gross_subtotal))
         if promotion.benefit_type == Promotion.BenefitType.PERCENTAGE:
@@ -196,12 +249,7 @@ def _evaluate_locked(
         elif promotion.benefit_type == Promotion.BenefitType.FIXED_AMOUNT:
             discount = promotion.value
         else:
-            unit_price = (
-                order.product_unit_price_snapshot
-                if order is not None and order.product_unit_price_snapshot is not None
-                else product.price if product is not None else 0
-            )
-            discount = unit_price * promotion.free_quantity
+            discount = _gift_centavos(promotion, order, product, quantity)
         discount = min(discount, gross_subtotal)
         hold = discount
 
@@ -217,6 +265,9 @@ def _evaluate_locked(
         "value": promotion.value,
         "free_product_id": promotion.free_product_id,
         "free_quantity": promotion.free_quantity,
+        "b1t1_quantity_threshold": promotion.b1t1_quantity_threshold,
+        # Frozen so the historical quote line can still name how many pieces were free.
+        "b1t1_free_units": promotion.b1t1_free_units(quantity),
         "eligible_product_id": promotion.eligible_product_id,
         "eligible_category": promotion.eligible_category,
         "min_spend": promotion.min_spend,
@@ -375,15 +426,39 @@ def release_order_promotion(order: Order, *, reason: str):
     return redemption
 
 
+def _discount_line_kind(benefit_type: str) -> str:
+    """Quote-line kind. Buy 1 Take 1 gets its own so the UI can name the gift."""
+    return "buy1take1" if benefit_type == Promotion.BenefitType.BUY1TAKE1 else "promotion"
+
+
+def b1t1_label(threshold, free_units) -> str:
+    threshold = max(1, int(threshold or 1))
+    return f"Buy {threshold} Take {threshold} — {int(free_units or 0)} free"
+
+
+def _b1t1_line_fields(benefit_type: str, snapshot: dict, name: str) -> tuple[str, str]:
+    """``(kind, label)`` for a discount line, shared by live and historical quotes."""
+    kind = _discount_line_kind(benefit_type)
+    if kind != "buy1take1":
+        return kind, f"Promotion: {name}"
+    return kind, b1t1_label(
+        (snapshot or {}).get("b1t1_quantity_threshold"),
+        (snapshot or {}).get("b1t1_free_units"),
+    )
+
+
 def apply_snapshotted_promotions(order: Order, gross_subtotal: int) -> tuple[int, list[dict]]:
     remaining = max(0, int(gross_subtotal))
     lines = []
     for snapshot in order.promotions.all():
         applied = min(snapshot.discount_amount, remaining)
         remaining -= applied
+        kind, label = _b1t1_line_fields(
+            snapshot.benefit_type_snapshot, snapshot.snapshot, snapshot.name_snapshot,
+        )
         lines.append({
-            "label": f"Promotion: {snapshot.name_snapshot}",
-            "kind": "promotion",
+            "label": label,
+            "kind": kind,
             "pages": None,
             "copies": None,
             "sides": None,
@@ -403,9 +478,14 @@ def apply_snapshotted_promotions(order: Order, gross_subtotal: int) -> tuple[int
 
 def promotion_line(evaluation: PromotionEvaluation) -> dict:
     amount = -evaluation.discount_amount
+    kind, label = _b1t1_line_fields(
+        evaluation.promotion.benefit_type,
+        evaluation.snapshot,
+        evaluation.promotion.name,
+    )
     return {
-        "label": f"Promotion: {evaluation.promotion.name}",
-        "kind": "promotion",
+        "label": label,
+        "kind": kind,
         "pages": None,
         "copies": None,
         "sides": None,

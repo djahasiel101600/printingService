@@ -3,6 +3,7 @@ import type {
   AdminPromotion,
   CurrentUser,
   Promotion,
+  PromotionBenefitType,
   PromotionCode,
   PromotionRedemption,
 } from "@/lib/types";
@@ -11,10 +12,12 @@ export interface PromotionPayload {
   name: string;
   slug?: string;
   description?: string;
-  benefit_type: "percentage" | "fixed_amount" | "free_product";
+  benefit_type: PromotionBenefitType;
   value: number;
   free_product?: number | null;
   free_quantity?: number;
+  /** Buy 1 Take 1: pieces bought per free piece. */
+  b1t1_quantity_threshold?: number;
   eligible_product?: number | null;
   eligible_category?: string;
   min_spend?: number;

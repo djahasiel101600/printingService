@@ -49,7 +49,8 @@ class PromotionSerializer(ValidationCriteriaMixin, serializers.ModelSerializer):
         model = Promotion
         fields = [
             "id", "name", "slug", "description", "benefit_type", "value", "free_product",
-            "free_quantity", "eligible_product", "eligible_category", "min_spend", "min_quantity",
+            "free_quantity", "b1t1_quantity_threshold", "eligible_product", "eligible_category",
+            "min_spend", "min_quantity",
             "starts_at", "ends_at", "status", "total_redemption_limit", "per_customer_limit",
             "budget_amount", "requires_code", "requires_email_verified", "is_featured",
             "landing_title", "landing_message", "banner_text", "terms_text", "cta_label",
@@ -75,12 +76,19 @@ class PromotionSerializer(ValidationCriteriaMixin, serializers.ModelSerializer):
         benefit = attrs.get("benefit_type", getattr(self.instance, "benefit_type", ""))
         value = attrs.get("value", getattr(self.instance, "value", 0))
         free_product = attrs.get("free_product", getattr(self.instance, "free_product", None))
+        threshold = attrs.get(
+            "b1t1_quantity_threshold", getattr(self.instance, "b1t1_quantity_threshold", 1),
+        )
         if benefit == Promotion.BenefitType.PERCENTAGE and not 1 <= value <= 100:
             raise serializers.ValidationError({"value": "Percentage must be between 1 and 100."})
         if benefit == Promotion.BenefitType.FIXED_AMOUNT and value < 1:
             raise serializers.ValidationError({"value": "Enter a discount greater than zero."})
         if benefit == Promotion.BenefitType.FREE_PRODUCT and free_product is None:
             raise serializers.ValidationError({"free_product": "Choose the product given away by this offer."})
+        if benefit == Promotion.BenefitType.BUY1TAKE1 and (threshold is None or threshold < 1):
+            raise serializers.ValidationError(
+                {"b1t1_quantity_threshold": "Buy 1 Take 1 needs a threshold of at least one piece."},
+            )
         starts = attrs.get("starts_at", getattr(self.instance, "starts_at", None))
         ends = attrs.get("ends_at", getattr(self.instance, "ends_at", None))
         if starts and ends and ends <= starts:
@@ -102,7 +110,8 @@ class PromotionPublicSerializer(serializers.ModelSerializer):
         model = Promotion
         fields = [
             "id", "name", "slug", "description", "benefit_type", "value", "free_product",
-            "free_quantity", "eligible_product", "eligible_category", "min_spend", "min_quantity",
+            "free_quantity", "b1t1_quantity_threshold", "eligible_product", "eligible_category",
+            "min_spend", "min_quantity",
             "starts_at", "ends_at", "requires_code", "requires_email_verified", "is_featured",
             "landing_title", "landing_message", "banner_text", "terms_text", "cta_label",
             "validation_criteria",

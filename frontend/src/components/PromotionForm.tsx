@@ -34,7 +34,7 @@ import {
   updatePromotion,
   updatePromotionCode,
 } from "@/lib/promotions";
-import type { AdminPromotion, CatalogueProduct, ValidationCriterion } from "@/lib/types";
+import type { AdminPromotion, CatalogueProduct, PromotionBenefitType, ValidationCriterion } from "@/lib/types";
 import { formatPeso } from "@/lib/utils";
 
 interface PromotionFormProps {
@@ -61,10 +61,11 @@ export default function PromotionForm({ open, promotion, products, onClose, onSa
   const [form, setForm] = useState({
     name: "",
     description: "",
-    benefit_type: "percentage" as "percentage" | "fixed_amount" | "free_product",
+    benefit_type: "percentage" as PromotionBenefitType,
     value: "10",
     free_product: "",
     free_quantity: "1",
+    b1t1_quantity_threshold: "1",
     eligible_product: "",
     eligible_category: "",
     min_spend: "",
@@ -101,6 +102,7 @@ export default function PromotionForm({ open, promotion, products, onClose, onSa
         : "10",
       free_product: promotion?.free_product ? String(promotion.free_product) : "",
       free_quantity: String(promotion?.free_quantity ?? 1),
+      b1t1_quantity_threshold: String(promotion?.b1t1_quantity_threshold ?? 1),
       eligible_product: promotion?.eligible_product ? String(promotion.eligible_product) : "",
       eligible_category: promotion?.eligible_category ?? "",
       min_spend: promotion?.min_spend ? centavosToPesoInput(promotion.min_spend) : "",
@@ -136,8 +138,12 @@ export default function PromotionForm({ open, promotion, products, onClose, onSa
         description: form.description.trim(),
         benefit_type: form.benefit_type,
         value: form.benefit_type === "percentage" ? Number(form.value) : pesoToCentavos(form.value),
-        free_product: form.benefit_type === "free_product" && form.free_product ? Number(form.free_product) : null,
+        free_product:
+          (form.benefit_type === "free_product" || form.benefit_type === "buy1take1") && form.free_product
+            ? Number(form.free_product)
+            : null,
         free_quantity: Number(form.free_quantity),
+        b1t1_quantity_threshold: Number(form.b1t1_quantity_threshold) || 1,
         eligible_product: form.eligible_product ? Number(form.eligible_product) : null,
         eligible_category: form.eligible_category.trim(),
         min_spend: form.min_spend ? pesoToCentavos(form.min_spend) : 0,
@@ -215,9 +221,9 @@ export default function PromotionForm({ open, promotion, products, onClose, onSa
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2 sm:col-span-2"><Label htmlFor="promotion-name">Name</Label><Input id="promotion-name" value={form.name} onChange={(event) => field("name", event.target.value)} required /></div>
             <div className="space-y-2 sm:col-span-2"><Label htmlFor="promotion-description">Internal description</Label><Textarea id="promotion-description" value={form.description} onChange={(event) => field("description", event.target.value)} rows={2} /></div>
-            <div className="space-y-2"><Label htmlFor="promotion-benefit">Benefit type</Label><Select value={form.benefit_type} onValueChange={(value) => field("benefit_type", value as typeof form.benefit_type)}><SelectTrigger id="promotion-benefit"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="percentage">Percentage discount</SelectItem><SelectItem value="fixed_amount">Fixed discount</SelectItem><SelectItem value="free_product">Free catalogue product</SelectItem></SelectContent></Select></div>
+            <div className="space-y-2"><Label htmlFor="promotion-benefit">Benefit type</Label><Select value={form.benefit_type} onValueChange={(value) => field("benefit_type", value as typeof form.benefit_type)}><SelectTrigger id="promotion-benefit"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="percentage">Percentage discount</SelectItem><SelectItem value="fixed_amount">Fixed discount</SelectItem><SelectItem value="free_product">Free catalogue product</SelectItem><SelectItem value="buy1take1">Buy 1 Take 1</SelectItem></SelectContent></Select></div>
             <div className="space-y-2"><Label htmlFor="promotion-value">{form.benefit_type === "percentage" ? "Percentage off" : form.benefit_type === "fixed_amount" ? "Discount amount (₱)" : "Fallback value (₱)"}</Label><Input id="promotion-value" type="number" min={form.benefit_type === "percentage" ? 1 : 0.01} max={form.benefit_type === "percentage" ? 100 : undefined} step={form.benefit_type === "percentage" ? 1 : 0.01} value={form.value} onChange={(event) => field("value", event.target.value)} required /></div>
-            {form.benefit_type === "free_product" && <><div className="space-y-2"><Label htmlFor="free-product">Free product</Label><Select value={form.free_product || "none"} onValueChange={(value) => field("free_product", value === "none" ? "" : value)}><SelectTrigger id="free-product"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">Choose a product</SelectItem>{products.map((product) => <SelectItem key={product.id} value={String(product.id)}>{product.name}</SelectItem>)}</SelectContent></Select></div><div className="space-y-2"><Label htmlFor="free-quantity">Free quantity</Label><Input id="free-quantity" type="number" min={1} value={form.free_quantity} onChange={(event) => field("free_quantity", event.target.value)} required /></div></>}
+            {(form.benefit_type === "free_product" || form.benefit_type === "buy1take1") && <><div className="space-y-2"><Label htmlFor="free-product">{form.benefit_type === "buy1take1" ? "Free item (optional)" : "Free product"}</Label><Select value={form.free_product || "none"} onValueChange={(value) => field("free_product", value === "none" ? "" : value)}><SelectTrigger id="free-product"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">{form.benefit_type === "buy1take1" ? "The same product that was bought" : "Choose a product"}</SelectItem>{products.map((product) => <SelectItem key={product.id} value={String(product.id)}>{product.name}</SelectItem>)}</SelectContent></Select></div>{form.benefit_type === "free_product" ? <div className="space-y-2"><Label htmlFor="free-quantity">Free quantity</Label><Input id="free-quantity" type="number" min={1} value={form.free_quantity} onChange={(event) => field("free_quantity", event.target.value)} required /></div> : <div className="space-y-2"><Label htmlFor="b1t1-threshold">Buy / take quantity</Label><Input id="b1t1-threshold" type="number" min={1} value={form.b1t1_quantity_threshold} onChange={(event) => field("b1t1_quantity_threshold", event.target.value)} required /><p className="text-xs text-muted-foreground">Pieces a customer buys to take the same number free, so an order needs twice this before a free block unlocks.</p></div>}</>}
             <div className="space-y-2"><Label htmlFor="eligible-product">Eligible product</Label><Select value={form.eligible_product || "all"} onValueChange={(value) => field("eligible_product", value === "all" ? "" : value)}><SelectTrigger id="eligible-product"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Any catalogue product</SelectItem>{products.map((product) => <SelectItem key={product.id} value={String(product.id)}>{product.name}</SelectItem>)}</SelectContent></Select></div>
             <div className="space-y-2"><Label htmlFor="eligible-category">Or eligible category</Label><Input id="eligible-category" value={form.eligible_category} onChange={(event) => field("eligible_category", event.target.value)} placeholder="Optional exact category" /></div>
             <div className="space-y-2"><Label htmlFor="min-spend">Minimum spend (₱)</Label><Input id="min-spend" type="number" min={0} step="0.01" value={form.min_spend} onChange={(event) => field("min_spend", event.target.value)} /></div>

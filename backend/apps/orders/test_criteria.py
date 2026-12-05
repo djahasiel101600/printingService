@@ -218,6 +218,34 @@ class OrderCriteriaEnforcementTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["failures"][0]["type"], "required_file_type")
 
+    @override_settings(ASYNC_FILE_PROCESSING_ENABLED=False, EPSON_MOCK_MODE=True)
+    def test_buy1take1_still_enforces_merged_criteria(self):
+        promo = self.create_active_promotion(
+            name="Buy 1 Take 1 ID pics", benefit_type=Promotion.BenefitType.BUY1TAKE1, value=0,
+            validation_criteria=[{"type": "required_file_type", "accept": ["image/png"]}],
+        )
+        # The two-piece order unlocks the free block, but the upload breaks the rule.
+        rejected = self.catalogue_post(promotion=promo)
+        self.assertEqual(rejected.status_code, 400, rejected.content)
+        self.assertEqual(rejected.json()["code"], "criteria_not_met")
+        self.assertEqual(rejected.json()["failures"][0]["type"], "required_file_type")
+        self.assertEqual(Order.objects.count(), 0)
+
+        accepted = self.catalogue_post(files=[png_file()], promotion=promo)
+        self.assertEqual(accepted.status_code, 201, accepted.content)
+        order = Order.objects.get(pk=accepted.json()["order"]["id"])
+        # 2 pieces at 30.00, one of them given away as its own quote line.
+        self.assertEqual(
+            (order.gross_subtotal, order.discount_total, order.subtotal), (6000, 3000, 3000),
+        )
+        self.assertEqual(order.quote_breakdown[-1]["kind"], "buy1take1")
+        self.assertEqual(order.quote_breakdown[-1]["label"], "Buy 1 Take 1 — 1 free")
+
+        quote = self.quote(promotion=promo).json()
+        self.assertEqual(quote["lines"][-1]["kind"], "buy1take1")
+        self.assertEqual(quote["applied_promotions"][0]["free_units"], 1)
+        self.assertEqual([rule["type"] for rule in quote["criteria"]["rules"]], ["required_file_type"])
+
     # -- quote surface -----------------------------------------------------------
 
     def test_quote_exposes_merged_criteria_hints(self):
