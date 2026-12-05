@@ -38,8 +38,9 @@ class Promotion(models.Model):
         default=1,
         help_text=(
             "Buy 1 Take 1 only: how many pieces a customer buys to earn the same number "
-            "free (1 = buy one, get one free). An order must contain at least twice this "
-            "quantity before a free block is unlocked."
+            "free (1 = buy one, get one free). The free pieces are added on top of the "
+            "ordered quantity, so the shop prints them and the customer pays for what "
+            "they asked for."
         ),
     )
     eligible_product = models.ForeignKey(
@@ -110,13 +111,42 @@ class Promotion(models.Model):
             self.slug = candidate
         super().save(*args, **kwargs)
 
-    def b1t1_free_units(self, quantity: int) -> int:
-        """Free pieces an order of ``quantity`` earns under a Buy N Take N offer.
+    def b1t1_earned_free_units(self, paid_quantity: int) -> int:
+        """Extra pieces a buyer earns for *buying* ``paid_quantity`` pieces.
 
-        A qualifying block is ``threshold`` paid pieces plus ``threshold`` free ones,
-        so only complete blocks in the cart are given away: the discount never
-        exceeds half of what the customer ordered. Returns 0 when the order is too
-        small to contain a block, which is also what makes it ineligible.
+        This is the advertised reading of Buy 1 Take 1: order one ID picture and a
+        second one is printed for free, order four and four more come along. Only
+        whole blocks of ``threshold`` bought pieces count, so a Buy 2 Take 2 offer
+        gives nothing away on a single-piece order and two free ones on two.
+        """
+        if self.benefit_type != self.BenefitType.BUY1TAKE1:
+            return 0
+        threshold = max(1, self.b1t1_quantity_threshold or 1)
+        paid = max(0, int(paid_quantity))
+        return (paid // threshold) * threshold
+
+    def b1t1_delivered_quantity(self, paid_quantity: int, *, max_quantity=None) -> int:
+        """Pieces the shop must produce for ``paid_quantity`` bought ones.
+
+        ``max_quantity`` clamps the giveaway so a product's own upper bound still
+        holds once the free pieces are added; the customer never loses the pieces
+        they paid for, only the extra ones that would not fit.
+        """
+        paid = max(0, int(paid_quantity))
+        bonus = self.b1t1_earned_free_units(paid)
+        if max_quantity is not None:
+            bonus = max(0, min(bonus, int(max_quantity) - paid))
+        return paid + bonus
+
+    def b1t1_free_units(self, quantity: int) -> int:
+        """Free pieces inside a delivered basket of ``quantity`` pieces.
+
+        A block is ``threshold`` bought pieces plus ``threshold`` free ones, so the
+        gifted share of any basket is always half of it: the discount can never make
+        an order free, whatever the customer typed into the quantity field. Orders
+        that hold no complete block return 0, which is also what makes them
+        ineligible. Bought pieces convert to this delivered quantity in
+        :meth:`b1t1_delivered_quantity`.
         """
         if self.benefit_type != self.BenefitType.BUY1TAKE1:
             return 0

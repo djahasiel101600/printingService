@@ -224,7 +224,7 @@ class OrderCriteriaEnforcementTests(TestCase):
             name="Buy 1 Take 1 ID pics", benefit_type=Promotion.BenefitType.BUY1TAKE1, value=0,
             validation_criteria=[{"type": "required_file_type", "accept": ["image/png"]}],
         )
-        # The two-piece order unlocks the free block, but the upload breaks the rule.
+        # The two-piece order earns two free ones, but the upload breaks the rule.
         rejected = self.catalogue_post(promotion=promo)
         self.assertEqual(rejected.status_code, 400, rejected.content)
         self.assertEqual(rejected.json()["code"], "criteria_not_met")
@@ -234,16 +234,21 @@ class OrderCriteriaEnforcementTests(TestCase):
         accepted = self.catalogue_post(files=[png_file()], promotion=promo)
         self.assertEqual(accepted.status_code, 201, accepted.content)
         order = Order.objects.get(pk=accepted.json()["order"]["id"])
-        # 2 pieces at 30.00, one of them given away as its own quote line.
+        # Two bought pieces become four printed ones at 30.00, one quote line per side.
+        self.assertEqual(order.product_quantity, 4)
         self.assertEqual(
-            (order.gross_subtotal, order.discount_total, order.subtotal), (6000, 3000, 3000),
+            (order.gross_subtotal, order.discount_total, order.subtotal), (12000, 6000, 6000),
         )
         self.assertEqual(order.quote_breakdown[-1]["kind"], "buy1take1")
-        self.assertEqual(order.quote_breakdown[-1]["label"], "Buy 1 Take 1 — 1 free")
+        self.assertEqual(order.quote_breakdown[-1]["label"], "Buy 1 Take 1 — 2 free")
+        response_quote = accepted.json()["quote"]
+        self.assertEqual(
+            (response_quote["paid_quantity"], response_quote["bonus_quantity"]), (2, 2),
+        )
 
         quote = self.quote(promotion=promo).json()
         self.assertEqual(quote["lines"][-1]["kind"], "buy1take1")
-        self.assertEqual(quote["applied_promotions"][0]["free_units"], 1)
+        self.assertEqual(quote["applied_promotions"][0]["free_units"], 2)
         self.assertEqual([rule["type"] for rule in quote["criteria"]["rules"]], ["required_file_type"])
 
     # -- quote surface -----------------------------------------------------------

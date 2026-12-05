@@ -141,7 +141,12 @@ def _gift_piece_centavos(promotion: Promotion, order, product) -> int:
 
 
 def _gift_units(promotion: Promotion, quantity: int) -> int:
-    """Pieces the quantity-based benefits hand out for an order of ``quantity``."""
+    """Pieces the quantity-based benefits hand out for a basket of ``quantity``.
+
+    For Buy 1 Take 1 ``quantity`` is the *delivered* count — the bought pieces plus
+    the free ones the views add through :func:`resolve_b1t1_delivered_quantity` —
+    so exactly half of the basket is given away.
+    """
     if promotion.benefit_type == Promotion.BenefitType.BUY1TAKE1:
         return promotion.b1t1_free_units(quantity)
     return int(promotion.free_quantity or 0)
@@ -211,7 +216,9 @@ def _evaluate_locked(
             )
         threshold = max(1, promotion.b1t1_quantity_threshold or 1)
         if quantity < threshold * 2:
-            missing = threshold * 2 - quantity
+            # Nothing can be given away below one block. The shortfall is counted in
+            # bought pieces because that is the number the customer types in.
+            missing = (threshold - quantity) if quantity < threshold else (threshold * 2 - quantity)
             raise PromotionError(
                 "quantity_not_eligible",
                 f"Buy {threshold} to get {threshold} free — add {missing} more "
@@ -301,6 +308,62 @@ def evaluate_promotion(
         product=product,
         product_quantity=product_quantity,
     )
+
+
+def resolve_b1t1_delivered_quantity(
+    *,
+    identifier=None,
+    code="",
+    product=None,
+    paid_quantity=None,
+    user=None,
+    customer_email="",
+) -> int:
+    """Pieces to produce and price for a customer who bought ``paid_quantity``.
+
+    Buy 1 Take 1 is the one benefit that changes *how many pieces the order
+    contains*: the gifted prints are added on top of what the customer asked for,
+    so the quote grows to ``paid + free`` and the discount line subtracts exactly
+    the free half. That keeps the price they pay equal to the quantity they typed
+    while the shop visibly prints more. Every other benefit type, and a Buy 1 Take
+    1 whose free item is a *different* catalogue product, leaves the quantity
+    untouched.
+
+    The bonus is only applied when a trial evaluation of the grown basket passes,
+    so an order can never end up inflated for a discount the promotion cannot give
+    (inactive, budget spent, code required). Failures are deliberately silent here
+    because ``evaluate_promotion`` runs next on the same input and reports them.
+    """
+    try:
+        paid = int(paid_quantity)
+    except (TypeError, ValueError):
+        return 0
+    if product is None or paid <= 0 or (identifier in (None, "") and not code):
+        return max(0, paid)
+    try:
+        promotion, code_obj = _resolve(identifier, code, lock=False)
+    except PromotionError:
+        return paid
+    if promotion.benefit_type != Promotion.BenefitType.BUY1TAKE1:
+        return paid
+    if promotion.free_product_id and promotion.free_product_id != product.pk:
+        return paid
+    delivered = promotion.b1t1_delivered_quantity(paid, max_quantity=product.max_quantity)
+    if delivered <= paid:
+        return paid
+    try:
+        _evaluate_locked(
+            promotion,
+            code_obj,
+            user=user,
+            customer_email=customer_email,
+            gross_subtotal=delivered * int(product.price),
+            product=product,
+            product_quantity=delivered,
+        )
+    except PromotionError:
+        return paid
+    return delivered
 
 
 def _write_snapshot(order: Order, evaluation: PromotionEvaluation):

@@ -10,6 +10,7 @@ import {
   Eye,
   FileImage,
   FileText,
+  Gift,
   Loader2,
   RotateCcw,
   Search,
@@ -57,6 +58,7 @@ import {
   sidesLabel,
 } from "@/lib/constants";
 import QuoteBreakdown from "@/components/QuoteBreakdown";
+import { b1t1DeliveryNote } from "@/components/PromotionBenefitBadge";
 import CatalogueOrderFields from "@/components/CatalogueOrderFields";
 import PromotionOrderFields from "@/components/PromotionOrderFields";
 import { fetchAllCatalogueProducts } from "@/lib/catalogue";
@@ -798,6 +800,8 @@ export default function NewOrderPage({
     ? catalogueQuoteQuery.isFetching
     : estimating || quoteQuery.isFetching);
   const totalPages = isCatalogue ? 0 : (estimate?.total_pages ?? 0);
+  // Buy 1 Take 1 prints more pieces than the customer typed; say so in plain words.
+  const b1t1Note = quote ? b1t1DeliveryNote(quote, selectedProduct?.unit_label) : "";
 
   return (
     <>
@@ -1470,7 +1474,17 @@ export default function NewOrderPage({
                         <div className="flex justify-between gap-3 font-semibold text-success"><span>Promotion discount</span><span className="tabular-nums">−{formatPeso(quote.discount_total_peso ?? 0)}</span></div>
                       </div>
                     )}
-                    <QuoteBreakdown lines={quote.lines} className="pt-1" />
+                    {b1t1Note && (
+                      <p className="flex items-start gap-1.5 text-xs font-semibold text-success">
+                        <Gift className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        {b1t1Note}
+                      </p>
+                    )}
+                    <QuoteBreakdown
+                      lines={quote.lines}
+                      className="pt-1"
+                      bonusQuantity={quote.bonus_quantity ?? 0}
+                    />
                     {quote.min_partial_peso < quote.subtotal_peso && (
                       <p className="text-xs text-muted-foreground">
                         Minimum down payment: ₱{quote.min_partial_peso.toFixed(2)}

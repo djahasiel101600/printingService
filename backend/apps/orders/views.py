@@ -18,7 +18,8 @@ from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from apps.catalogue.services import (
-    active_product_or_404, combined_instructions, effective_product_spec, quote_active_product,
+    active_product_or_404, combined_instructions, effective_product_spec, product_quote,
+    quote_active_product,
 )
 from apps.catalogue.validators import validate_quantity
 from apps.common.access import can_access_order, issue_guest_cookie, verified_guest_order
@@ -30,7 +31,8 @@ from apps.pricing.quotation import compute_quote, line_quote_data
 from apps.pricing.views import IsShopAdmin, IsShopStaff
 from apps.promotions.models import Promotion, PromotionCode, PromotionEvent
 from apps.promotions.services import (
-    PromotionError, evaluate_promotion, promotion_line, record_event, reserve_order_promotion,
+    PromotionError, evaluate_promotion, promotion_line, record_event,
+    resolve_b1t1_delivered_quantity, reserve_order_promotion,
 )
 from apps.common.criteria import (
     CriteriaConflictError, criterion_needs_dimensions, criteria_uploads_from_order_files,
@@ -90,6 +92,22 @@ PROMOTION_LINE_KINDS = ("promotion", "buy1take1")
 
 def _quote_lines(quote) -> list[dict]:
     return [line_quote_data(line) for line in quote.lines]
+
+
+def _b1t1_quantities(payload: dict, *, paid: int, delivered: int) -> dict:
+    """Tell the client how many pieces a Buy 1 Take 1 quote actually produces.
+
+    A catalogue order stores the pieces the shop must print, so a true Buy 1 Take 1
+    order contains more of them than the customer typed. Repeating the two counts in
+    the response keeps the explanation ("you pay for 1, we print 2") in one place
+    instead of leaving the frontend to redo the promotion maths.
+    """
+    bonus = max(0, int(delivered) - int(paid))
+    if bonus:
+        payload["paid_quantity"] = int(paid)
+        payload["bonus_quantity"] = bonus
+        payload["delivered_quantity"] = int(delivered)
+    return payload
 
 
 def _quote_response(quote, *, order=None, evaluation=None) -> dict:
@@ -291,6 +309,7 @@ class OrderCreateView(APIView):
         is_catalogue = order_mode == "catalogue"
         product = None
         product_quantity = None
+        delivered_quantity = None
         if is_catalogue:
             if len(files) != 1:
                 return Response({"detail": "Catalogue orders require exactly one source file."}, status=400)
@@ -361,6 +380,18 @@ class OrderCreateView(APIView):
 
         catalogue_data = {}
         if product is not None:
+            # Buy 1 Take 1 is the one benefit that changes how many pieces the order
+            # contains: the shop has to print the gifted ones, so ``product_quantity``
+            # stores paid + free and the discount line subtracts exactly the free half.
+            # The customer still pays for the count they typed.
+            delivered_quantity = resolve_b1t1_delivered_quantity(
+                identifier=promotion_identifier,
+                code=promotion_code_input,
+                product=product,
+                paid_quantity=product_quantity,
+                user=order_user,
+                customer_email=guest_data.get("guest_contact_value", ""),
+            )
             catalogue_data = {
                 "catalogue_product": product,
                 "product_name_snapshot": product.name,
@@ -369,7 +400,7 @@ class OrderCreateView(APIView):
                 "product_instructions_snapshot": product.instructions,
                 "product_min_quantity_snapshot": product.min_quantity,
                 "product_max_quantity_snapshot": product.max_quantity,
-                "product_quantity": product_quantity,
+                "product_quantity": delivered_quantity,
             }
         file_specs = []
         for index in range(len(files)):
@@ -522,9 +553,18 @@ class OrderCreateView(APIView):
             )
         order.refresh_from_db()
         response = _order_response(request, order, status_code=status.HTTP_201_CREATED)
+        quote_payload = None
+        if quote is not None:
+            quote_payload = _quote_response(quote, order=order)
+            if product_quantity is not None:
+                _b1t1_quantities(
+                    quote_payload,
+                    paid=product_quantity,
+                    delivered=delivered_quantity or product_quantity,
+                )
         response.data = {
             "order": response.data,
-            "quote": _quote_response(quote, order=order) if quote is not None else None,
+            "quote": quote_payload,
             "processing": order.processing_status != "ready",
         }
         if order_user is None and not is_admin:
@@ -549,14 +589,33 @@ class QuoteView(APIView):
             except DjangoValidationError as exc:
                 errors = exc.message_dict if hasattr(exc, "message_dict") else {"detail": exc.messages}
                 return Response(errors, status=400)
+            quote_user = request.user if request.user.is_authenticated else None
+            paid_quantity = quote.lines[0].quantity
+            delivered_quantity = resolve_b1t1_delivered_quantity(
+                identifier=body.get("promotion") or body.get("promotion_id"),
+                code=body.get("promotion_code", ""),
+                product=product,
+                paid_quantity=paid_quantity,
+                user=quote_user,
+            )
+            if delivered_quantity != paid_quantity:
+                # Re-quote for the pieces the shop will produce so the customer sees the
+                # full basket, with the buy-1-take-1 line taking the free half off it.
+                quote = product_quote(
+                    name=product.name,
+                    unit_price=product.price,
+                    unit_label=product.unit_label,
+                    quantity=delivered_quantity,
+                    product_id=product.pk,
+                )
             try:
                 evaluation = evaluate_promotion(
                     identifier=body.get("promotion") or body.get("promotion_id"),
                     code=body.get("promotion_code", ""),
-                    user=request.user if request.user.is_authenticated else None,
+                    user=quote_user,
                     gross_subtotal=quote.subtotal,
                     product=product,
-                    product_quantity=body.get("product_quantity"),
+                    product_quantity=delivered_quantity,
                 )
             except PromotionError as exc:
                 return Response({"detail": exc.detail, "code": exc.code}, status=409)
@@ -567,7 +626,9 @@ class QuoteView(APIView):
                 return Response(criteria_error, status=400)
             payload = _quote_response(quote, evaluation=evaluation)
             payload["criteria"] = criteria
-            return Response(payload)
+            return Response(_b1t1_quantities(
+                payload, paid=paid_quantity, delivered=delivered_quantity,
+            ))
         if body.get("product_id") is not None or body.get("product_quantity") is not None:
             return Response({"detail": "Catalogue fields require order_mode='catalogue'."}, status=400)
         specs = body.get("files") or [{

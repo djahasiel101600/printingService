@@ -7,6 +7,11 @@ interface QuoteBreakdownProps {
   className?: string;
   tone?: "default" | "receipt";
   title?: string;
+  /**
+   * Free pieces a Buy 1 Take 1 offer added to the catalogue quantity below. The
+   * API already counts them, this only marks them on the line the customer reads.
+   */
+  bonusQuantity?: number;
 }
 
 /** Remove the suffix added by the API for mixed Auto quotes; the mode is shown separately. */
@@ -20,6 +25,7 @@ export default function QuoteBreakdown({
   className,
   tone = "default",
   title = "Price breakdown",
+  bonusQuantity = 0,
 }: QuoteBreakdownProps) {
   if (lines.length === 0) return null;
 
@@ -28,6 +34,7 @@ export default function QuoteBreakdown({
   // Both discount kinds subtract money, so they share the success ink and the
   // minus sign; Buy 1 Take 1 keeps its own label and caption from the API.
   const isDiscount = (kind?: string) => kind === "promotion" || kind === "buy1take1";
+  const bonus = Math.max(0, Math.floor(bonusQuantity));
 
   return (
     <div className={cn("space-y-2", className)}>
@@ -55,6 +62,12 @@ export default function QuoteBreakdown({
                   <>
                     {formatQuantityUnit(line.quantity, line.unit_label)} × {formatPeso(line.unit_price_peso)}/
                     {line.unit_label || "piece"}
+                    {bonus > 0 && (
+                      <span className="font-semibold text-success">
+                        {" "}
+                        · {bonus} {bonus === 1 ? "piece" : "pieces"} free
+                      </span>
+                    )}
                   </>
                 ) : (
                   <>

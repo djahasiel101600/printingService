@@ -406,6 +406,10 @@ export interface Quote {
   subtotal: number;
   subtotal_peso: number;
   min_partial_peso: number;
+  /** Buy 1 Take 1: pieces the customer typed, and the extra ones we print free. */
+  paid_quantity?: number;
+  bonus_quantity?: number;
+  delivered_quantity?: number;
   /** Merged product+promotion requirements; present on catalogue/custom quotes. */
   criteria?: QuoteCriteria | null;
 }

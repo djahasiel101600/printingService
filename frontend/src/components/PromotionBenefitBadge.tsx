@@ -1,6 +1,7 @@
 import { Gift } from "lucide-react";
 
-import { cn } from "@/lib/utils";
+import type { Quote } from "@/lib/types";
+import { cn, formatQuantityUnit } from "@/lib/utils";
 
 /**
  * Customer-facing pill for Buy 1 Take 1 offers.
@@ -15,6 +16,22 @@ import { cn } from "@/lib/utils";
 export function b1t1BenefitLabel(threshold?: number | null): string {
   const n = Math.max(1, Math.floor(threshold ?? 1));
   return `Buy ${n}, Get ${n} Free`;
+}
+
+/**
+ * Spell out what a live Buy 1 Take 1 quote does to the order: the shop produces
+ * more pieces than the customer typed, and the price stays where they put it.
+ * Returns "" when no gift is attached, so callers can render the string directly.
+ */
+export function b1t1DeliveryNote(quote: Quote | null | undefined, unitLabel?: string | null): string {
+  const bonus = Math.max(0, Math.floor(quote?.bonus_quantity ?? 0));
+  if (!bonus) return "";
+  const paid = Math.max(0, Math.floor(quote?.paid_quantity ?? 0));
+  const delivered = Math.max(0, Math.floor(quote?.delivered_quantity ?? paid + bonus));
+  return `You pay for ${formatQuantityUnit(paid, unitLabel)}, we print ${formatQuantityUnit(
+    delivered,
+    unitLabel,
+  )} — ${formatQuantityUnit(bonus, unitLabel)} free.`;
 }
 
 interface PromotionBenefitBadgeProps {

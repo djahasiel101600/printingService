@@ -6,6 +6,7 @@ vi.mock("@/components/auth", () => ({ useAuth: () => ({ user: null }) }));
 
 import {
   b1t1BenefitLabel,
+  b1t1DeliveryNote,
   PromotionBenefitBadge,
 } from "@/components/PromotionBenefitBadge";
 import { PromotionCountdown } from "@/components/PromotionCountdown";
@@ -16,10 +17,11 @@ import type { Quote, QuoteLine } from "@/lib/types";
 /**
  * Customer-side rendering of the Buy 1 Take 1 benefit.
  *
- * The free pieces come back from the quote engine as their own line kind, so the
- * tests below lock the three places that surface it — the pill, the price
- * breakdown and the applied-promotion row — and re-check that adding a fourth
- * benefit type did not disturb the other three or the live countdown.
+ * A true Buy 1 Take 1 order contains more pieces than the customer typed: the
+ * quote engine returns the delivered basket plus a discount line for the gifted
+ * half, and `bonus_quantity` names that split. The tests below lock the pill, the
+ * breakdown, the plain-language note and the applied-promotion row, and re-check
+ * that adding a fourth benefit type left the other three and the countdown alone.
  */
 
 function quoteLine(overrides: Partial<QuoteLine> = {}): QuoteLine {
@@ -33,6 +35,16 @@ function quoteLine(overrides: Partial<QuoteLine> = {}): QuoteLine {
     sides: null,
     amount: 0,
     amount_peso: 0,
+    ...overrides,
+  };
+}
+
+function quoteFixture(overrides: Partial<Quote> = {}): Quote {
+  return {
+    lines: [],
+    subtotal: 0,
+    subtotal_peso: 0,
+    min_partial_peso: 0,
     ...overrides,
   };
 }
@@ -74,6 +86,7 @@ describe("QuoteBreakdown", () => {
   it("shows the gifted pieces as their own subtracted line", () => {
     render(
       <QuoteBreakdown
+        bonusQuantity={2}
         lines={[
           quoteLine({
             label: "2x2 ID Picture",
@@ -97,10 +110,53 @@ describe("QuoteBreakdown", () => {
       />,
     );
 
+    // Two bought pieces become four printed ones, and the line says which are free.
+    expect(screen.getByText(/4 pieces × ₱30\.00\s*\/\s*piece/)).toBeInTheDocument();
+    expect(screen.getByText("· 2 pieces free")).toBeInTheDocument();
     expect(screen.getByText("Buy 1 Take 1 — 2 free")).toBeInTheDocument();
     expect(screen.getByText("Free pieces included")).toBeInTheDocument();
     expect(screen.getByText("−₱60.00")).toBeInTheDocument();
     expect(screen.queryByText("Discount applied")).not.toBeInTheDocument();
+  });
+
+  it("marks a single gifted piece in the singular", () => {
+    render(
+      <QuoteBreakdown
+        bonusQuantity={1}
+        lines={[
+          quoteLine({
+            label: "2x2 ID Picture",
+            kind: "catalogue",
+            quantity: 2,
+            unit_label: "piece",
+            unit_price_peso: 30,
+            amount_peso: 60,
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("· 1 piece free")).toBeInTheDocument();
+  });
+
+  it("leaves the catalogue line alone without a gift", () => {
+    const { container } = render(
+      <QuoteBreakdown
+        lines={[
+          quoteLine({
+            label: "2x2 ID Picture",
+            kind: "catalogue",
+            quantity: 2,
+            unit_label: "piece",
+            unit_price_peso: 30,
+            amount_peso: 60,
+          }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText(/2 pieces × ₱30\.00\s*\/\s*piece/)).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/free/i);
   });
 
   it("keeps the wording of the other discount lines untouched", () => {
@@ -120,6 +176,36 @@ describe("QuoteBreakdown", () => {
     expect(screen.getByText("Discount applied")).toBeInTheDocument();
     expect(screen.getByText("−₱30.00")).toBeInTheDocument();
     expect(screen.queryByText("Free pieces included")).not.toBeInTheDocument();
+  });
+});
+
+describe("b1t1DeliveryNote", () => {
+  it("says how many pieces are printed and how many are paid for", () => {
+    expect(
+      b1t1DeliveryNote(
+        quoteFixture({ paid_quantity: 1, bonus_quantity: 1, delivered_quantity: 2 }),
+        "piece",
+      ),
+    ).toBe("You pay for 1 piece, we print 2 pieces — 1 piece free.");
+    expect(
+      b1t1DeliveryNote(
+        quoteFixture({ paid_quantity: 3, bonus_quantity: 3, delivered_quantity: 6 }),
+        "print",
+      ),
+    ).toBe("You pay for 3 prints, we print 6 prints — 3 prints free.");
+  });
+
+  it("says nothing when the quote carries no gift", () => {
+    expect(b1t1DeliveryNote(null)).toBe("");
+    expect(b1t1DeliveryNote(quoteFixture())).toBe("");
+    expect(b1t1DeliveryNote(quoteFixture({ bonus_quantity: 0 }))).toBe("");
+    expect(b1t1DeliveryNote(quoteFixture({ bonus_quantity: -2 }))).toBe("");
+  });
+
+  it("derives the printed count when only the gift is named", () => {
+    expect(b1t1DeliveryNote(quoteFixture({ paid_quantity: 2, bonus_quantity: 2 }), "piece")).toBe(
+      "You pay for 2 pieces, we print 4 pieces — 2 pieces free.",
+    );
   });
 });
 

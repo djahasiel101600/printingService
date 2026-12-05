@@ -7,7 +7,17 @@
 - [notifications.py](file://backend/apps/orders/services/notifications.py)
 - [views.py](file://backend/apps/orders/views.py)
 - [urls.py](file://backend/apps/orders/urls.py)
+- [promotions_models.py](file://backend/apps/promotions/models.py)
+- [promotions_services.py](file://backend/apps/promotions/services.py)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Added comprehensive documentation for Buy 1 Take 1 promotion support
+- Updated order lifecycle integration with promotion redemption and budget tracking
+- Enhanced validation rules section to include B1T1-specific constraints
+- Added new sections covering promotion lifecycle integration and budget management
+- Updated diagrams to show promotion flow integration
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -15,21 +25,23 @@
 3. [Core Components](#core-components)
 4. [Architecture Overview](#architecture-overview)
 5. [Detailed Component Analysis](#detailed-component-analysis)
-6. [Dependency Analysis](#dependency-analysis)
-7. [Performance Considerations](#performance-considerations)
-8. [Troubleshooting Guide](#troubleshooting-guide)
-9. [Conclusion](#conclusion)
+6. [Promotion Integration](#promotion-integration)
+7. [Dependency Analysis](#dependency-analysis)
+8. [Performance Considerations](#performance-considerations)
+9. [Troubleshooting Guide](#troubleshooting-guide)
+10. [Conclusion](#conclusion)
 
 ## Introduction
-This document explains the order lifecycle management system for the printing service. It covers the complete status workflow from DRAFT through COMPLETED, including valid transitions, validation rules, business constraints, audit logging, notifications, role-based access control, error handling, and rollback behavior. Practical workflows such as order approval, revision requests, and completion are illustrated with sequence diagrams derived from the actual implementation.
+This document explains the order lifecycle management system for the printing service. It covers the complete status workflow from DRAFT through COMPLETED, including valid transitions, validation rules, business constraints, audit logging, notifications, role-based access control, error handling, and rollback behavior. The system now supports Buy 1 Take 1 promotions with proper validation and budget tracking for quantity-based discounts. Practical workflows such as order approval, revision requests, completion, and promotion redemption are illustrated with sequence diagrams derived from the actual implementation.
 
 ## Project Structure
-The order lifecycle is implemented primarily in the orders application:
+The order lifecycle is implemented primarily in the orders application with integrated promotion support:
 - Data model and status definitions live in the order models.
 - The locked transition engine lives in a dedicated lifecycle service.
 - Customer-facing and admin-facing HTTP endpoints live in views.
 - URL routing wires endpoints to views.
 - Notifications are emitted after successful transitions.
+- Promotion integration handles Buy 1 Take 1 validations and budget tracking.
 
 ```mermaid
 graph TB
@@ -39,12 +51,19 @@ L["Lifecycle Service<br/>transition_order()"]
 N["Notifications<br/>notify_status_change()"]
 V["Views<br/>Admin & customer endpoints"]
 U["URLs<br/>Route mapping"]
+P["Promotion Integration<br/>B1T1 & Budget Tracking"]
+end
+subgraph "Promotions App"
+PM["Promotion Models<br/>B1T1 Support"]
+PS["Promotion Services<br/>Evaluation & Redemption"]
 end
 U --> V
 V --> L
 L --> M
 L --> N
-L --> M
+L --> P
+P --> PM
+P --> PS
 ```
 
 **Diagram sources**
@@ -52,34 +71,39 @@ L --> M
 - [lifecycle.py:20-78](file://backend/apps/orders/services/lifecycle.py#L20-L78)
 - [notifications.py:60-95](file://backend/apps/orders/services/notifications.py#L60-L95)
 - [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
-- [urls.py:30-60](file://backend/apps/orders/urls.py#L30-L60)
+- [promotions_models.py:11-78](file://backend/apps/promotions/models.py#L11-L78)
+- [promotions_services.py:173-284](file://backend/apps/promotions/services.py#L173-L284)
 
 **Section sources**
 - [models.py:27-147](file://backend/apps/orders/models.py#L27-L147)
 - [lifecycle.py:20-78](file://backend/apps/orders/services/lifecycle.py#L20-L78)
 - [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
 - [urls.py:30-60](file://backend/apps/orders/urls.py#L30-L60)
+- [promotions_models.py:11-78](file://backend/apps/promotions/models.py#L11-L78)
 
 ## Core Components
 - Order status model defines all lifecycle states and helper properties used by the workflow.
 - Transition engine enforces allowed transitions, terminal-state protection, balance checks, print-job completeness, and audit/notification side effects.
 - Notification service emits durable, best-effort emails on customer-visible transitions.
 - Views implement creation, editing, resubmission, reprinting, and admin actions that drive transitions.
+- **Updated** Promotion integration handles Buy 1 Take 1 validations, quantity calculations, and budget tracking during order lifecycle transitions.
 
 Key responsibilities:
 - Status definition and persistence helpers: [models.py](file://backend/apps/orders/models.py)
 - Allowed transitions and validation: [lifecycle.py](file://backend/apps/orders/services/lifecycle.py)
 - Audit and notification triggers: [lifecycle.py](file://backend/apps/orders/services/lifecycle.py), [notifications.py](file://backend/apps/orders/services/notifications.py)
 - API entry points and orchestration: [views.py](file://backend/apps/orders/views.py)
+- **New** Promotion evaluation and redemption: [promotions_services.py](file://backend/apps/promotions/services.py)
 
 **Section sources**
 - [models.py:27-147](file://backend/apps/orders/models.py#L27-L147)
 - [lifecycle.py:14-78](file://backend/apps/orders/services/lifecycle.py#L14-L78)
 - [notifications.py:38-95](file://backend/apps/orders/services/notifications.py#L38-L95)
 - [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
+- [promotions_services.py:173-284](file://backend/apps/promotions/services.py#L173-L284)
 
 ## Architecture Overview
-The lifecycle is enforced centrally by the transition service. All status changes flow through it, ensuring consistent validation, locking, auditing, and notifications.
+The lifecycle is enforced centrally by the transition service with integrated promotion support. All status changes flow through it, ensuring consistent validation, locking, auditing, notifications, and promotion redemption/release handling.
 
 ```mermaid
 sequenceDiagram
@@ -87,6 +111,7 @@ participant Client as "Client / Admin UI"
 participant View as "Order View"
 participant Tx as "Transaction Lock"
 participant Life as "transition_order()"
+participant Promo as "Promotion Service"
 participant DB as "Order + History"
 participant Mail as "Notification Queue"
 Client->>View : "Request status change"
@@ -96,6 +121,8 @@ Life->>Tx : "select_for_update()"
 Life->>Life : "_validate_target()"
 alt Valid transition
 Life->>DB : "Update status + timestamps"
+Life->>Promo : "mark_order_promotion_redeemed()"
+Promo->>DB : "Create PromotionRedemption"
 Life->>DB : "Create OrderStatusHistory"
 Life->>Mail : "notify_status_change()"
 Life-->>View : "Return updated Order"
@@ -110,6 +137,7 @@ end
 - [lifecycle.py:274-332](file://backend/apps/orders/services/lifecycle.py#L274-L332)
 - [lifecycle.py:109-172](file://backend/apps/orders/services/lifecycle.py#L109-L172)
 - [lifecycle.py:174-245](file://backend/apps/orders/services/lifecycle.py#L174-L245)
+- [promotions_services.py:450-467](file://backend/apps/promotions/services.py#L450-L467)
 - [notifications.py:60-95](file://backend/apps/orders/services/notifications.py#L60-L95)
 - [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
 
@@ -179,7 +207,7 @@ The central function performs:
 - Optional expected_status guard to prevent concurrent modifications.
 - Same-status handling with optional record_same_status for operational events.
 - Target validation and application of side effects.
-- Promotion redemption/release adjustments.
+- **Updated** Promotion redemption/release adjustments during DRAFT transitions and terminal state changes.
 - Audit history creation and activity logging.
 - Notification emission and observability event emission.
 
@@ -197,6 +225,11 @@ class OrderStatusHistory {
 +string note
 +User actor
 }
+class PromotionRedemption {
++string status
++int discount_amount
++int reserved_budget_amount
+}
 class LifecycleService {
 +transition_order(order, new_status, ...)
 -_validate_target(order, target)
@@ -207,6 +240,7 @@ class Notifications {
 }
 LifecycleService --> Order : "updates"
 LifecycleService --> OrderStatusHistory : "creates"
+LifecycleService --> PromotionRedemption : "manages"
 LifecycleService --> Notifications : "emits"
 ```
 
@@ -214,6 +248,7 @@ LifecycleService --> Notifications : "emits"
 - [lifecycle.py:174-245](file://backend/apps/orders/services/lifecycle.py#L174-L245)
 - [lifecycle.py:274-332](file://backend/apps/orders/services/lifecycle.py#L274-L332)
 - [models.py:516-530](file://backend/apps/orders/models.py#L516-L530)
+- [promotions_models.py:198-227](file://backend/apps/promotions/models.py#L198-L227)
 - [notifications.py:60-95](file://backend/apps/orders/services/notifications.py#L60-L95)
 
 **Section sources**
@@ -266,6 +301,7 @@ Rollback behavior:
 - Transaction boundaries roll back on exceptions.
 - Reprint attempts preserve claimed run and revert to ON_HOLD on failure.
 - Storage cleanup discards staged uploads and created names on failure paths.
+- **Updated** Promotion redemptions are released when orders are cancelled or rejected.
 
 **Section sources**
 - [lifecycle.py:81-106](file://backend/apps/orders/services/lifecycle.py#L81-L106)
@@ -352,12 +388,94 @@ View-->>Admin : "Order completed"
 **Section sources**
 - [lifecycle.py:128-172](file://backend/apps/orders/services/lifecycle.py#L128-L172)
 
+## Promotion Integration
+
+### Buy 1 Take 1 Promotion Support
+The system now supports Buy 1 Take 1 promotions with sophisticated quantity-based discount logic:
+
+**Key Features:**
+- **Quantity Thresholds**: Configurable `b1t1_quantity_threshold` determines how many pieces customers must buy to earn free ones
+- **Automatic Quantity Calculation**: `resolve_b1t1_delivered_quantity()` calculates total pieces including free units
+- **Budget Tracking**: Proper validation and reservation of promotional budgets
+- **Validation Rules**: Ensures minimum quantities and product eligibility
+
+**B1T1 Logic:**
+- Free units are calculated as `(quantity // (threshold * 2)) * threshold`
+- Delivered quantity equals paid quantity plus earned free units
+- Budget holds are validated against available promotional budgets
+- Product eligibility and category restrictions apply
+
+```mermaid
+flowchart TD
+B1T1["Buy 1 Take 1 Evaluation"] --> CheckThreshold{"Quantity >= threshold * 2?"}
+CheckThreshold --> |No| RejectQty["Reject: quantity_not_eligible"]
+CheckThreshold --> |Yes| CalculateFree["Calculate free units:<br/>(quantity // (threshold * 2)) * threshold"]
+CalculateFree --> ValidateBudget{"Budget available?"}
+ValidateBudget --> |No| RejectBudget["Reject: budget_exhausted"]
+ValidateBudget --> |Yes| Reserve["Reserve budget amount"]
+Reserve --> CreateRedemption["Create PromotionRedemption"]
+CreateRedemption --> Success["Success: Apply discount"]
+RejectQty --> End(["Failed"])
+RejectBudget --> End
+Success --> End
+```
+
+**Diagram sources**
+- [promotions_services.py:211-226](file://backend/apps/promotions/services.py#L211-L226)
+- [promotions_services.py:263-268](file://backend/apps/promotions/services.py#L263-L268)
+- [promotions_services.py:385-439](file://backend/apps/promotions/services.py#L385-L439)
+
+### Order Lifecycle Integration with Promotions
+Promotion redemption is automatically managed during order lifecycle transitions:
+
+**DRAFT to AWAITING_PAYMENT/PENDING_REVIEW:**
+- Automatically calls `mark_order_promotion_redeemed()` to finalize promotion reservations
+- Converts reserved budget amounts to redeemed status
+- Records promotion events for analytics
+
+**Terminal State Changes (CANCELLED/REJECTED):**
+- Automatically calls `release_order_promotion()` to release held budgets
+- Records release reasons for audit trail
+- Updates promotion event logs
+
+**Budget Management:**
+- Active redemptions sum `reserved_budget_amount` for budget validation
+- Budget exhaustion prevents new promotion applications
+- Released budgets become available for other orders
+
+**Section sources**
+- [lifecycle.py:202-210](file://backend/apps/orders/services/lifecycle.py#L202-L210)
+- [promotions_services.py:450-489](file://backend/apps/promotions/services.py#L450-L489)
+- [promotions_models.py:170-174](file://backend/apps/promotions/models.py#L170-L174)
+
+### Promotion Validation and Error Handling
+Enhanced validation ensures promotion integrity throughout the order lifecycle:
+
+**Validation Rules:**
+- Minimum quantity requirements for B1T1 promotions
+- Product eligibility checks for specific catalogue items
+- Category restrictions for targeted promotions
+- Email verification requirements for certain offers
+- Per-customer and per-code redemption limits
+
+**Error Codes:**
+- `quantity_not_eligible`: Insufficient quantity for B1T1 threshold
+- `budget_exhausted`: Promotional budget fully utilized
+- `product_not_eligible`: Product doesn't match promotion criteria
+- `code_exhausted`: Promotion code redemption limit reached
+- `already_redeemed`: Customer exceeded per-customer limit
+
+**Section sources**
+- [promotions_services.py:173-284](file://backend/apps/promotions/services.py#L173-L284)
+- [promotions_models.py:81-98](file://backend/apps/promotions/models.py#L81-L98)
+
 ## Dependency Analysis
 The lifecycle depends on:
 - Order model for status values and timestamps.
 - OrderStatusHistory for audit trail.
 - Activity logging for operational context.
 - Notification service for durable email delivery.
+- **Updated** Promotion services for redemption management and budget tracking.
 - Printing services indirectly through views that call submit/resubmit functions.
 
 ```mermaid
@@ -367,9 +485,13 @@ Lifecycle["transition_order()"]
 Notif["notify_status_change()"]
 Views["Admin/Customer Views"]
 PrintSvc["Printing Services"]
+PromoSvc["Promotion Services"]
+PromoModels["Promotion Models"]
 Views --> Lifecycle
 Lifecycle --> Models
 Lifecycle --> Notif
+Lifecycle --> PromoSvc
+PromoSvc --> PromoModels
 Views --> PrintSvc
 ```
 
@@ -377,12 +499,15 @@ Views --> PrintSvc
 - [models.py:516-530](file://backend/apps/orders/models.py#L516-L530)
 - [lifecycle.py:274-332](file://backend/apps/orders/services/lifecycle.py#L274-L332)
 - [notifications.py:60-95](file://backend/apps/orders/services/notifications.py#L60-L95)
+- [promotions_services.py:450-489](file://backend/apps/promotions/services.py#L450-L489)
+- [promotions_models.py:198-227](file://backend/apps/promotions/models.py#L198-L227)
 - [views.py:1400-1548](file://backend/apps/orders/views.py#L1400-L1548)
 
 **Section sources**
 - [models.py:516-530](file://backend/apps/orders/models.py#L516-L530)
 - [lifecycle.py:274-332](file://backend/apps/orders/services/lifecycle.py#L274-L332)
 - [notifications.py:60-95](file://backend/apps/orders/services/notifications.py#L60-L95)
+- [promotions_services.py:450-489](file://backend/apps/promotions/services.py#L450-L489)
 - [views.py:1400-1548](file://backend/apps/orders/views.py#L1400-L1548)
 
 ## Performance Considerations
@@ -391,8 +516,8 @@ Views --> PrintSvc
 - Prefer asynchronous file processing where enabled to avoid blocking transitions.
 - Deduplicate notifications to prevent redundant mail operations.
 - Indexes on status and user help query performance for listing and filtering.
-
-[No sources needed since this section provides general guidance]
+- **Updated** Promotion budget queries use aggregated sums for efficient budget validation.
+- **Updated** B1T1 quantity calculations are optimized with integer arithmetic.
 
 ## Troubleshooting Guide
 Common issues and resolutions:
@@ -402,10 +527,14 @@ Common issues and resolutions:
 - Print jobs incomplete: Wait for all jobs in the current run to complete before marking ready or completing.
 - Catalogue layout required: Ensure every catalogue file has replaced_by_admin and final_file for in-house completion.
 - Reprint failures: The order falls back to ON_HOLD; review logs and retry after fixing file/print issues.
+- **Updated** Promotion budget exhausted: Check promotional budget limits and adjust `budget_amount` configuration.
+- **Updated** B1T1 quantity not eligible: Ensure order quantity meets minimum threshold (threshold × 2).
+- **Updated** Promotion redemption conflicts: Verify per-customer limits and code redemption counts.
 
 **Section sources**
 - [lifecycle.py:109-172](file://backend/apps/orders/services/lifecycle.py#L109-L172)
 - [views.py:1447-1548](file://backend/apps/orders/views.py#L1447-L1548)
+- [promotions_services.py:211-226](file://backend/apps/promotions/services.py#L211-L226)
 
 ## Conclusion
-The order lifecycle system enforces a robust, auditable, and secure workflow from DRAFT to COMPLETED. Centralized validation, row-level locking, and comprehensive audit trails ensure consistency. Notifications provide reliable customer communication, while role-based controls and structured error handling protect against misuse and concurrency issues. The documented workflows illustrate how approval, revision, and completion proceed safely within the system’s constraints.
+The order lifecycle system enforces a robust, auditable, and secure workflow from DRAFT to COMPLETED. Centralized validation, row-level locking, and comprehensive audit trails ensure consistency. Notifications provide reliable customer communication, while role-based controls and structured error handling protect against misuse and concurrency issues. The system now seamlessly integrates Buy 1 Take 1 promotions with proper validation, budget tracking, and automatic redemption management throughout the order lifecycle. The documented workflows illustrate how approval, revision, completion, and promotion redemption proceed safely within the system's constraints.

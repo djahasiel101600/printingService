@@ -15,6 +15,7 @@ from apps.catalogue.models import Product
 from apps.orders.models import Order, OrderFile
 from apps.orders.services.print_prep import prepare_order_for_print
 from apps.orders.services.repricing import reprice_order
+from apps.promotions.models import Promotion
 
 
 def make_pdf(pages: int = 1) -> bytes:
@@ -67,7 +68,7 @@ class CatalogueOrderTests(TestCase):
             instructions="Upload one clear photo; the shop prepares the 2x2 layout.",
         )
 
-    def payload(self, *, quantity=2, files=None, spec=None, guest=True):
+    def payload(self, *, quantity=2, files=None, spec=None, guest=True, promotion=None):
         data = {
             "order_mode": "catalogue",
             "product_id": self.product.id,
@@ -78,6 +79,8 @@ class CatalogueOrderTests(TestCase):
             "spec": json.dumps(spec or {}),
             "per_file_specs": "[]",
         }
+        if promotion is not None:
+            data["promotion"] = promotion.id
         if guest:
             data.update({
                 "guest_name": "Ana Reyes",
@@ -401,3 +404,41 @@ class CatalogueOrderTests(TestCase):
             f"/api/admin/orders/{order['id']}/actions/approve/", {}, format="json",
         )
         self.assertEqual(blocked.status_code, 409, blocked.content)
+
+    def test_buy1take1_orders_more_pieces_than_the_customer_paid_for(self):
+        promotion = Promotion.objects.create(
+            name="Buy 1 Take 1 ID pics", benefit_type=Promotion.BenefitType.BUY1TAKE1, value=0,
+            status=Promotion.Status.ACTIVE, eligible_product=self.product,
+        )
+        created = self.create_guest_order(quantity=1, promotion=promotion)
+        order = Order.objects.get(pk=created["order"]["id"])
+        # Ask for one, get two printed, pay for one.
+        self.assertEqual(order.product_quantity, 2)
+        self.assertEqual(
+            (order.gross_subtotal, order.discount_total, order.subtotal), (6000, 3000, 3000),
+        )
+        self.assertEqual(order.balance_due, 3000)
+        quote = created["quote"]
+        self.assertEqual(
+            (quote["paid_quantity"], quote["bonus_quantity"], quote["delivered_quantity"]), (1, 1, 2),
+        )
+        self.assertEqual(quote["lines"][0]["quantity"], 2)
+        self.assertEqual(quote["lines"][-1]["label"], "Buy 1 Take 1 — 1 free")
+        # Repricing the delivered basket keeps the same gift and the same bill.
+        reprice_order(order)
+        self.assertEqual((order.gross_subtotal, order.discount_total, order.subtotal), (6000, 3000, 3000))
+
+    def test_buy1take1_gift_never_breaks_the_product_quantity_cap(self):
+        self.product.max_quantity = 3
+        self.product.save(update_fields=["max_quantity", "updated_at"])
+        promotion = Promotion.objects.create(
+            name="Capped buy one take one", benefit_type=Promotion.BenefitType.BUY1TAKE1, value=0,
+            status=Promotion.Status.ACTIVE, eligible_product=self.product,
+        )
+        created = self.create_guest_order(quantity=2, promotion=promotion)
+        order = Order.objects.get(pk=created["order"]["id"])
+        # Only one gifted piece fits under the cap, and the order still reprices.
+        self.assertEqual(order.product_quantity, 3)
+        self.assertEqual(
+            (order.gross_subtotal, order.discount_total, order.subtotal), (9000, 3000, 6000),
+        )

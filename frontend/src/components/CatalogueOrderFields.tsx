@@ -1,4 +1,4 @@
-import { Check, Loader2, RefreshCw } from "lucide-react";
+import { Check, Gift, Loader2, RefreshCw } from "lucide-react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import QuoteBreakdown from "@/components/QuoteBreakdown";
+import { b1t1DeliveryNote } from "@/components/PromotionBenefitBadge";
 import { apiErrorMessage } from "@/lib/api";
 import { describeCriteria, mergeCriteria } from "@/lib/criteria";
 import type { CatalogueProduct, Promotion, Quote } from "@/lib/types";
@@ -87,6 +88,8 @@ export default function CatalogueOrderFields({
       requirementHints = [];
     }
   }
+  // Free pieces the applied Buy 1 Take 1 offer adds to this quantity ("" when none).
+  const b1t1Note = b1t1DeliveryNote(quote, product?.unit_label);
 
   return (
     <Card>
@@ -239,6 +242,14 @@ export default function CatalogueOrderFields({
                     : `${product.min_quantity}–${product.max_quantity} ${product.unit_label}s.`
                   : "Choose a service to set the quantity."}
               </p>
+              {/* The gifted pieces come from the server-side quote, so the note can
+                  only appear once the fixed price has loaded for this quantity. */}
+              {b1t1Note && (
+                <p className="flex items-start gap-1.5 text-xs font-semibold text-success">
+                  <Gift className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  {b1t1Note}
+                </p>
+              )}
               {errors?.quantity && (
                 <p id="catalogue-quantity-error" role="alert" className="text-sm text-destructive">
                   {errors.quantity}
@@ -275,7 +286,11 @@ export default function CatalogueOrderFields({
                 </div>
               ) : quote ? (
                 <div className="space-y-3">
-                  <QuoteBreakdown lines={quote.lines} title="Fixed price" />
+                  <QuoteBreakdown
+                    lines={quote.lines}
+                    title="Fixed price"
+                    bonusQuantity={quote.bonus_quantity ?? 0}
+                  />
                   <div className="flex items-center justify-between gap-3 border-t pt-3">
                     <span className="text-sm font-medium">Fixed total</span>
                     <span className="text-lg font-extrabold tabular-nums text-primary">

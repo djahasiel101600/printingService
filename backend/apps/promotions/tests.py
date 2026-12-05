@@ -607,7 +607,12 @@ class PromotionCriteriaTests(PromotionTestCase):
 
 
 class Buy1Take1Tests(PromotionTestCase):
-    """Buy N Take N: every complete paid/free block subtracts the free pieces."""
+    """Buy N Take N: bought pieces earn the same number free ones.
+
+    The views convert the quantity a customer types into the pieces the shop
+    produces, so everything below the view layer only ever sees the delivered
+    basket: half of it is bought, half is the gift.
+    """
 
     def setUp(self):
         self.api = APIClient()
@@ -633,6 +638,36 @@ class Buy1Take1Tests(PromotionTestCase):
 
     # -- the free-unit rule ----------------------------------------------------
 
+    def test_bought_pieces_earn_an_equal_number_free(self):
+        promotion = self.b1t1()
+        self.assertEqual(
+            [promotion.b1t1_earned_free_units(quantity) for quantity in (0, 1, 2, 3, 4, 5, 9, 10)],
+            [0, 1, 2, 3, 4, 5, 9, 10],
+        )
+        self.assertEqual(
+            [promotion.b1t1_delivered_quantity(quantity) for quantity in (1, 2, 4)],
+            [2, 4, 8],
+        )
+        buy_two = self.b1t1(name="Buy 2 Take 2", b1t1_quantity_threshold=2)
+        self.assertEqual(
+            [buy_two.b1t1_earned_free_units(quantity) for quantity in (1, 2, 3, 5)],
+            [0, 2, 2, 4],
+        )
+        # Only whole blocks of bought pieces count, and a partial one earns nothing.
+        self.assertEqual(buy_two.b1t1_delivered_quantity(1), 1)
+        # Only Buy 1 Take 1 offers hand pieces out this way.
+        self.assertEqual(self.promotion().b1t1_earned_free_units(10), 0)
+        self.assertEqual(self.promotion().b1t1_delivered_quantity(10), 10)
+
+    def test_delivered_quantity_respects_the_product_maximum(self):
+        promotion = self.b1t1()
+        # Two bought would normally become four produced, but the product caps at three.
+        self.assertEqual(promotion.b1t1_delivered_quantity(2, max_quantity=3), 3)
+        # A product that cannot hold the gift keeps the ordered quantity untouched.
+        self.assertEqual(promotion.b1t1_delivered_quantity(4, max_quantity=4), 4)
+        self.assertEqual(promotion.b1t1_delivered_quantity(4, max_quantity=None), 8)
+        self.assertEqual(promotion.b1t1_delivered_quantity(4, max_quantity=1), 4)
+
     def test_free_units_count_complete_blocks_only(self):
         promotion = self.b1t1()
         self.assertEqual(
@@ -646,6 +681,18 @@ class Buy1Take1Tests(PromotionTestCase):
         )
         # Only Buy 1 Take 1 offers hand pieces out this way.
         self.assertEqual(self.promotion().b1t1_free_units(10), 0)
+
+    def test_every_earned_block_prices_as_a_free_half(self):
+        # The delivered basket always hands back exactly what the buyer earned,
+        # which is what keeps repricing and historical quotes stable.
+        for threshold in (1, 2, 3):
+            promotion = self.b1t1(
+                name=f"Buy {threshold} Take {threshold}", b1t1_quantity_threshold=threshold,
+            )
+            for paid in range(1, 13):
+                delivered = promotion.b1t1_delivered_quantity(paid)
+                with self.subTest(threshold=threshold, paid=paid):
+                    self.assertEqual(promotion.b1t1_free_units(delivered), promotion.b1t1_earned_free_units(paid))
 
     # -- pricing ---------------------------------------------------------------
 
@@ -787,18 +834,63 @@ class Buy1Take1Tests(PromotionTestCase):
         }, format="json")
         self.assertEqual(response.status_code, 200, response.content)
         body = response.json()
-        self.assertEqual(body["gross_subtotal"], 12000)
-        self.assertEqual(body["discount_total"], 6000)
-        self.assertEqual(body["subtotal"], 6000)
+        # Four bought pieces become eight printed ones; the price stays at four.
+        self.assertEqual((body["paid_quantity"], body["bonus_quantity"]), (4, 4))
+        self.assertEqual(body["delivered_quantity"], 8)
+        self.assertEqual(body["gross_subtotal"], 24000)
+        self.assertEqual(body["discount_total"], 12000)
+        self.assertEqual(body["subtotal"], 12000)
+        self.assertEqual(body["lines"][0]["quantity"], 8)
         self.assertEqual(body["lines"][-1]["kind"], "buy1take1")
-        self.assertEqual(body["lines"][-1]["label"], "Buy 1 Take 1 — 2 free")
+        self.assertEqual(body["lines"][-1]["label"], "Buy 1 Take 1 — 4 free")
         applied = body["applied_promotions"][0]
         self.assertEqual(applied["benefit_type"], "buy1take1")
-        self.assertEqual(applied["free_units"], 2)
+        self.assertEqual(applied["free_units"], 4)
         self.assertEqual(applied["b1t1_quantity_threshold"], 1)
 
-    def test_public_quote_reports_the_shortfall_when_the_block_is_incomplete(self):
+    def test_public_quote_gives_a_single_piece_order_its_free_partner(self):
+        # The whole point of the offer: one piece typed in, two printed, one paid for.
         promotion = self.b1t1()
+        response = self.api.post("/api/orders/quote/", {
+            "order_mode": "catalogue",
+            "product_id": self.product.pk,
+            "product_quantity": 1,
+            "promotion": promotion.slug,
+        }, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        self.assertEqual((body["gross_subtotal"], body["discount_total"], body["subtotal"]), (6000, 3000, 3000))
+        self.assertEqual((body["paid_quantity"], body["bonus_quantity"], body["delivered_quantity"]), (1, 1, 2))
+        self.assertEqual(body["lines"][-1]["label"], "Buy 1 Take 1 — 1 free")
+
+        # Without the offer the same request quotes the plain single piece.
+        plain = self.api.post("/api/orders/quote/", {
+            "order_mode": "catalogue",
+            "product_id": self.product.pk,
+            "product_quantity": 1,
+        }, format="json")
+        self.assertEqual(plain.status_code, 200, plain.content)
+        self.assertEqual(plain.json()["subtotal"], 3000)
+        self.assertNotIn("bonus_quantity", plain.json())
+
+    def test_public_quote_clamps_the_gift_to_the_product_maximum(self):
+        self.product.max_quantity = 3
+        self.product.save(update_fields=["max_quantity"])
+        promotion = self.b1t1()
+        response = self.api.post("/api/orders/quote/", {
+            "order_mode": "catalogue",
+            "product_id": self.product.pk,
+            "product_quantity": 2,
+            "promotion": promotion.slug,
+        }, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        # Only one gifted piece fits under the cap, so three are printed for two paid.
+        self.assertEqual((body["paid_quantity"], body["bonus_quantity"], body["delivered_quantity"]), (2, 1, 3))
+        self.assertEqual((body["gross_subtotal"], body["discount_total"], body["subtotal"]), (9000, 3000, 6000))
+
+    def test_public_quote_reports_a_bought_piece_shortfall_for_a_larger_block(self):
+        promotion = self.b1t1(name="Buy 2 Take 2", b1t1_quantity_threshold=2)
         response = self.api.post("/api/orders/quote/", {
             "order_mode": "catalogue",
             "product_id": self.product.pk,
@@ -808,7 +900,24 @@ class Buy1Take1Tests(PromotionTestCase):
         self.assertEqual(response.status_code, 409, response.content)
         body = response.json()
         self.assertEqual(body["code"], "quantity_not_eligible")
+        self.assertIn("Buy 2 to get 2 free", body["detail"])
         self.assertIn("add 1 more piece", body["detail"])
+
+    def test_alternate_target_offer_leaves_the_ordered_quantity_alone(self):
+        # A gift pointing at another product cannot ride inside this order's pieces,
+        # so it keeps subtracting that product's price instead of inflating quantity.
+        promotion = self.b1t1(free_product=self.other_product)
+        response = self.api.post("/api/orders/quote/", {
+            "order_mode": "catalogue",
+            "product_id": self.product.pk,
+            "product_quantity": 4,
+            "promotion": promotion.slug,
+        }, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        self.assertNotIn("bonus_quantity", body)
+        self.assertEqual((body["gross_subtotal"], body["discount_total"], body["subtotal"]), (12000, 3000, 9000))
+        self.assertEqual(body["lines"][0]["quantity"], 4)
 
     def test_admin_serializer_round_trips_the_threshold(self):
         created = self.admin_client.post("/api/admin/promotions/", {
