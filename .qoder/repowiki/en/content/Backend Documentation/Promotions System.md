@@ -16,6 +16,7 @@
 - [0005_alter_promotion_b1t1_quantity_threshold.py](file://backend/apps/promotions/migrations/0005_alter_promotion_b1t1_quantity_threshold.py)
 - [0006_promotionredemption_free_units_and_more.py](file://backend/apps/promotions/migrations/0006_promotionredemption_free_units_and_more.py)
 - [tests.py](file://backend/apps/promotions/tests.py)
+- [test_url_contract.py](file://backend/apps/common/test_url_contract.py)
 - [types.ts](file://frontend/src/lib/types.ts)
 - [promotions.ts](file://frontend/src/lib/promotions.ts)
 - [HomePage.tsx](file://frontend/src/pages/HomePage.tsx)
@@ -24,12 +25,10 @@
 
 ## Update Summary
 **Changes Made**
-- Enhanced Buy 1 Take 1 functionality with comprehensive free units calculation methods including `b1t1_earned_free_units()`, `b1t1_delivered_quantity()`, and `b1t1_free_units()`.
-- Added new `free_units` field to PromotionRedemption model for tracking gifted pieces per claim.
-- Updated migration `0006_promotionredemption_free_units_and_more.py` to include free units tracking and enhanced per_customer_limit help text.
-- Enhanced block-based quantity calculation system with sophisticated threshold handling.
-- Improved redemption tracking with detailed free units accounting across customer budgets.
-- Expanded test coverage for all Buy 1 Take 1 scenarios including edge cases and pricing integration.
+- Fixed URL parameter naming mismatch in admin promotion codes endpoint by changing `<int:pk>` to `<int:promotion_pk>` to prevent generic 500 errors.
+- Added comprehensive URL contract testing infrastructure in `backend/apps/common/test_url_contract.py` to validate URL capture names match view method parameters.
+- Enhanced promotion code API test coverage with seven new test cases covering CRUD operations, validation, authentication, and error handling scenarios.
+- Improved error handling for URL parameter mismatches to provide actionable feedback instead of generic server errors.
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -45,7 +44,7 @@
 ## Introduction
 The Promotions System enables the printing service to create, publish, and apply limited-time offers to orders. It supports percentage discounts, fixed amount discounts, free catalogue products, and a Buy 1 Take 1 benefit that can increase the number of printed pieces while keeping the customer's paid quantity unchanged. The system enforces scheduling, codes, per-customer limits, global redemption caps, budget caps, minimum spend or quantity rules, email verification requirements, and product eligibility. It also records promotion events for analytics and preserves historical snapshots so quotes remain accurate after promotions change.
 
-**Updated** Enhanced Buy 1 Take 1 functionality now uses sophisticated block-based quantity calculation with improved delivered quantity resolution, precise free units computation methods, and comprehensive redemption tracking through the new `free_units` field that tracks gifted pieces per claim.
+Enhanced Buy 1 Take 1 functionality now uses sophisticated block-based quantity calculation with improved delivered quantity resolution, precise free units computation methods, and comprehensive redemption tracking through the new `free_units` field that tracks gifted pieces per claim. Recent improvements include URL parameter validation to prevent generic 500 errors and comprehensive test coverage for promotion code management.
 
 ## Project Structure
 The backend is a Django application under `backend/apps/promotions`. It exposes REST endpoints through DRF views, serializes data with DRF serializers, persists state in models, and implements business logic in services. A small set of web views renders a crawler-friendly landing page. Migrations evolve the schema over time. The frontend consumes public and admin endpoints from React pages and shared library helpers.
@@ -66,6 +65,10 @@ Services["services.py"]
 Models["models.py"]
 WebViews["web_views.py"]
 AdminUI["admin.py"]
+Tests["tests.py"]
+end
+subgraph "Common Testing Infrastructure"
+URLContract["test_url_contract.py"]
 end
 subgraph "External Apps"
 Orders["orders.models.Order"]
@@ -84,29 +87,32 @@ Models --> Catalogue
 Models --> CommonCriteria
 WebViews --> Models
 AdminUI --> Models
+URLContract --> URLs
 ```
 
 **Diagram sources**
-- [urls.py:1-26](file://backend/apps/promotions/urls.py#L1-L26)
+- [urls.py:1-30](file://backend/apps/promotions/urls.py#L1-L30)
 - [views.py:1-236](file://backend/apps/promotions/views.py#L1-L236)
 - [serializers.py:1-149](file://backend/apps/promotions/serializers.py#L1-L149)
 - [services.py:1-726](file://backend/apps/promotions/services.py#L1-L726)
 - [models.py:1-311](file://backend/apps/promotions/models.py#L1-L311)
 - [web_views.py:1-28](file://backend/apps/promotions/web_views.py#L1-L28)
 - [admin.py:1-55](file://backend/apps/promotions/admin.py#L1-L55)
+- [test_url_contract.py:1-56](file://backend/apps/common/test_url_contract.py#L1-L56)
 - [types.ts:432-631](file://frontend/src/lib/types.ts#L432-L631)
 - [promotions.ts:49-127](file://frontend/src/lib/promotions.ts#L49-L127)
 - [HomePage.tsx:150-171](file://frontend/src/pages/HomePage.tsx#L150-L171)
 - [AdminPromotionsPage.tsx:91-118](file://frontend/src/pages/AdminPromotionsPage.tsx#L91-L118)
 
 **Section sources**
-- [urls.py:1-26](file://backend/apps/promotions/urls.py#L1-L26)
+- [urls.py:1-30](file://backend/apps/promotions/urls.py#L1-L30)
 - [views.py:1-236](file://backend/apps/promotions/views.py#L1-L236)
 - [serializers.py:1-149](file://backend/apps/promotions/serializers.py#L1-L149)
 - [services.py:1-726](file://backend/apps/promotions/services.py#L1-L726)
 - [models.py:1-311](file://backend/apps/promotions/models.py#L1-L311)
 - [web_views.py:1-28](file://backend/apps/promotions/web_views.py#L1-L28)
 - [admin.py:1-55](file://backend/apps/promotions/admin.py#L1-L55)
+- [test_url_contract.py:1-56](file://backend/apps/common/test_url_contract.py#L1-L56)
 - [types.ts:432-631](file://frontend/src/lib/types.ts#L432-L631)
 - [promotions.ts:49-127](file://frontend/src/lib/promotions.ts#L49-L127)
 - [HomePage.tsx:150-171](file://frontend/src/pages/HomePage.tsx#L150-L171)
@@ -335,7 +341,7 @@ ReturnEval --> End
 ### Buy 1 Take 1 Quantity Handling
 B1T1 increases the number of printed pieces while preserving the customer's paid quantity. The service computes delivered quantity, validates the grown basket before applying it, and returns a distinct quote line label showing how many free units are included.
 
-**Updated** Enhanced with sophisticated block-based quantity calculation where customers earn free units in complete blocks of the threshold value. The system now provides three core methods: `b1t1_earned_free_units()` calculates bonus pieces based on purchased quantity, `b1t1_delivered_quantity()` determines total production quantity, and `b1t1_free_units()` computes free units within a delivered basket.
+Enhanced with sophisticated block-based quantity calculation where customers earn free units in complete blocks of the threshold value. The system now provides three core methods: `b1t1_earned_free_units()` calculates bonus pieces based on purchased quantity, `b1t1_delivered_quantity()` determines total production quantity, and `b1t1_free_units()` computes free units within a delivered basket.
 
 ```mermaid
 flowchart TD
@@ -365,7 +371,7 @@ EvalOk --> |Yes| ReturnDelivered["Return delivered quantity"]
 ### Block-Based Quantity Calculation
 The enhanced Buy 1 Take 1 system now uses sophisticated block-based calculations to determine free units and delivered quantities with precise control over promotional quantities.
 
-**Updated** New block-based calculation methods provide precise control over promotional quantities:
+New block-based calculation methods provide precise control over promotional quantities:
 
 - **Block Calculation**: Free units are awarded only for complete blocks of purchased items. For example, a "Buy 2 Take 2" promotion gives no free items for single purchases but awards 2 free items for every 2 purchased.
 - **Delivered Quantity Resolution**: The system calculates total production quantity by adding earned free units to purchased quantity, respecting product maximum limits.
@@ -393,13 +399,13 @@ DeliveredCalc --> FinalResult["Final delivered quantity"]
 ### Migration and Field Clarification
 New migrations enhance the Buy 1 Take 1 functionality with clearer field semantics and improved validation.
 
-**Updated** Migration `0005_alter_promotion_b1t1_quantity_threshold` clarifies the `b1t1_quantity_threshold` field behavior:
+Migration `0005_alter_promotion_b1t1_quantity_threshold` clarifies the `b1t1_quantity_threshold` field behavior:
 
 - **Enhanced Help Text**: Provides clear explanation that free pieces are added on top of ordered quantity, so shops print them while customers pay only for what they requested.
 - **Validation Constraints**: Maintains positive integer validation with default value of 1.
 - **Semantic Clarity**: Explicitly documents that this field controls how many pieces customers must buy to earn the same number free.
 
-**Updated** Migration `0006_promotionredemption_free_units_and_more.py` adds critical tracking capabilities:
+Migration `0006_promotionredemption_free_units_and_more.py` adds critical tracking capabilities:
 
 - **New free_units Field**: Adds `PositiveIntegerField` to track gifted pieces per redemption claim.
 - **Enhanced per_customer_limit Help Text**: Clarifies that for Buy 1 Take 1, the limit also caps the free pieces themselves, so a limit of 2 gives away at most 2 pieces regardless of purchase volume.
@@ -412,7 +418,7 @@ New migrations enhance the Buy 1 Take 1 functionality with clearer field semanti
 ### Reservation and Redemption Lifecycle
 Reservation is atomic and idempotent. It resolves the promotion and code under lock, evaluates eligibility and budget, creates or updates a redemption record with free units tracking, writes an order promotion snapshot, and records a reserved event. Finalization reuses reservation and releases on failure. Marking redeemed transitions reserved to redeemed and records the event. Releasing transitions reserved to released and records the reason.
 
-**Updated** Enhanced with comprehensive free units tracking throughout the reservation lifecycle, ensuring accurate accounting of gifted pieces across customer budgets.
+Enhanced with comprehensive free units tracking throughout the reservation lifecycle, ensuring accurate accounting of gifted pieces across customer budgets.
 
 ```mermaid
 sequenceDiagram
@@ -456,6 +462,8 @@ Public endpoints expose active promotions, individual promotion details, and lan
 | `/admin/promotions/codes/{id}/` | PATCH, DELETE | Update or delete code | Shop admin |
 | `/admin/promotions/redemptions/` | GET | List redemptions with filters and free units | Shop admin |
 
+**Updated** The admin promotion codes endpoint now uses explicit parameter naming (`promotion_pk`) to prevent URL parameter mismatches that could cause generic 500 errors.
+
 **Section sources**
 - [views.py:72-236](file://backend/apps/promotions/views.py#L72-L236)
 - [urls.py:15-25](file://backend/apps/promotions/urls.py#L15-L25)
@@ -490,7 +498,7 @@ AdminAPI --> Types
 ### Comprehensive Test Coverage
 The test suite provides extensive coverage for all Buy 1 Take 1 scenarios, ensuring robust functionality across different configurations and edge cases.
 
-**Updated** Enhanced test coverage includes:
+Enhanced test coverage includes:
 
 - **Block-Based Calculations**: Tests verify that free units are calculated correctly for various thresholds (1, 2, 3) and purchased quantities.
 - **Delivered Quantity Validation**: Ensures delivered quantities respect product maximum limits and maintain pricing fairness.
@@ -501,8 +509,40 @@ The test suite provides extensive coverage for all Buy 1 Take 1 scenarios, ensur
 - **Per-Customer Budget Testing**: Validates that free units are tracked correctly across multiple orders and customer budgets.
 - **Redemption Lifecycle Testing**: Ensures free units are properly accounted for during reservation, redemption, and release operations.
 
+**Updated** New comprehensive promotion code API tests provide full CRUD coverage including:
+
+- **Admin CRUD Operations**: Tests verify listing and creating codes on promotions work correctly.
+- **Validation Scenarios**: Tests ensure duplicate codes return validation errors (400) rather than server errors (500).
+- **Authentication Protection**: Tests confirm code endpoints require admin authentication and reject unauthorized access.
+- **Error Handling**: Tests verify proper 404 responses for missing promotions and rejection of blank codes.
+- **URL Parameter Validation**: Tests ensure URL parameter naming matches view signatures to prevent generic 500 errors.
+
 **Section sources**
 - [tests.py:611-943](file://backend/apps/promotions/tests.py#L611-L943)
+- [tests.py:1150-1224](file://backend/apps/promotions/tests.py#L1150-L1224)
+
+### URL Contract Testing Infrastructure
+A new comprehensive URL contract testing system ensures that URL capture names match the view method parameters they're passed to, preventing generic 500 errors that were previously difficult to diagnose.
+
+The URL contract test infrastructure walks the entire URL configuration tree and validates that every named capture in URL patterns corresponds to a parameter in the corresponding view method. This prevents the common Django issue where a route written as `<int:pk>` cannot serve a method declared `def post(self, request, promotion_pk)`, which would raise a TypeError that escapes DRF's exception handling and results in a generic "request could not be completed" 500 error.
+
+```mermaid
+flowchart TD
+Start(["URL Contract Test"]) --> WalkPatterns["Walk URL patterns recursively"]
+WalkPatterns --> ExtractCaptures["Extract named captures from regex"]
+ExtractCaptures --> FindViewClass["Find view class from callback"]
+FindViewClass --> CheckHandlers["Check each HTTP handler method"]
+CheckHandlers --> InspectSignature["Inspect method signature parameters"]
+InspectSignature --> CompareNames["Compare capture names vs parameters"]
+CompareNames --> ReportProblems["Report mismatches as test failures"]
+ReportProblems --> FixRequired["Fix URL pattern or view parameter"]
+```
+
+**Diagram sources**
+- [test_url_contract.py:21-56](file://backend/apps/common/test_url_contract.py#L21-L56)
+
+**Section sources**
+- [test_url_contract.py:1-56](file://backend/apps/common/test_url_contract.py#L1-L56)
 
 ## Dependency Analysis
 The promotions app depends on:
@@ -537,8 +577,9 @@ Promotions --> PricingPerm["pricing.views.IsShopAdmin"]
 - Keep evaluation pure and side-effect free until reservation; this allows cheap preview without locking.
 - Batch admin listings with select_related/prefetch_related where appropriate to reduce N+1 queries.
 - Avoid repeated SELECT FOR UPDATE outside reservation paths; reserve only when committing a redemption.
-- **Updated** Block-based quantity calculations are optimized with simple arithmetic operations that scale efficiently with large quantities.
-- **Updated** Free units tracking uses efficient aggregate queries to minimize database load during budget calculations.
+- **Enhanced** Block-based quantity calculations are optimized with simple arithmetic operations that scale efficiently with large quantities.
+- **Enhanced** Free units tracking uses efficient aggregate queries to minimize database load during budget calculations.
+- **Enhanced** URL contract testing runs at test time only and doesn't impact runtime performance.
 
 ## Troubleshooting Guide
 Common errors and their meanings:
@@ -561,14 +602,16 @@ Resolution tips:
 - Check per-customer and global redemption counters.
 - Review budget usage and reserved amounts.
 - Inspect redemption history for released reasons.
-- **Updated** For Buy 1 Take 1 issues, verify that purchased quantities form complete blocks according to the threshold setting and check free_units tracking in redemption records.
-- **Updated** For free units problems, examine the `free_units` field in redemption records and verify per_customer_limit calculations.
+- **Enhanced** For Buy 1 Take 1 issues, verify that purchased quantities form complete blocks according to the threshold setting and check free_units tracking in redemption records.
+- **Enhanced** For free units problems, examine the `free_units` field in redemption records and verify per_customer_limit calculations.
+- **Enhanced** For URL parameter issues, run the URL contract tests to identify mismatches between URL capture names and view method parameters. The tests will report specific parameter name conflicts that need to be resolved.
 
 **Section sources**
 - [services.py:275-426](file://backend/apps/promotions/services.py#L275-L426)
 - [services.py:542-650](file://backend/apps/promotions/services.py#L542-L650)
+- [test_url_contract.py:1-56](file://backend/apps/common/test_url_contract.py#L1-L56)
 
 ## Conclusion
 The Promotions System provides a robust, auditable, and extensible framework for managing promotional offers in the printing service. Its clear separation of concerns, strong validation, atomic reservation semantics, and historical snapshots make it suitable for high-stakes checkout flows. The enhanced Buy 1 Take 1 feature uniquely adjusts production quantities while preserving pricing fairness through sophisticated block-based calculations and comprehensive free units tracking. With well-defined APIs, admin controls, analytics events, and comprehensive test coverage, operators can launch campaigns confidently and track outcomes accurately.
 
-**Updated** The recent enhancements to the Buy 1 Take 1 system provide more precise control over promotional quantities, improved delivered quantity resolution, comprehensive free units tracking through the new `free_units` field, and better integration with the overall pricing system. These improvements make it easier to create fair and predictable promotional offers while maintaining accurate accounting of gifted pieces across customer budgets and order lifecycles.
+Recent enhancements include URL parameter validation to prevent generic 500 errors, comprehensive promotion code API testing, and a robust URL contract testing infrastructure that catches parameter naming mismatches before they reach production. These improvements make the system more reliable and easier to debug while maintaining accurate accounting of gifted pieces across customer budgets and order lifecycles.

@@ -26,8 +26,8 @@ class PromotionAdmin(admin.ModelAdmin):
 
 @admin.register(PromotionCode)
 class PromotionCodeAdmin(admin.ModelAdmin):
-    list_display = ["code", "promotion", "is_active", "max_redemptions", "redemption_count"]
-    list_filter = ["is_active", "promotion"]
+    list_display = ["code", "promotion", "is_active", "is_public", "max_redemptions", "redemption_count"]
+    list_filter = ["is_active", "is_public", "promotion"]
     search_fields = ["code", "promotion__name"]
 
 

@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 
 from apps.common.criteria import validate_validation_criteria
 
@@ -20,10 +21,16 @@ class ValidationCriteriaMixin:
 
 class PromotionCodeSerializer(serializers.ModelSerializer):
     redemption_count = serializers.IntegerField(read_only=True)
+    # Declared explicitly so the model's `unique=True` validator is not attached: that
+    # validator compares the *raw* input, while codes are stored normalised (upper-case,
+    # no spaces), so it misses `welcome 20` vs `WELCOME20` and answers admins with
+    # "promotion code with this code already exists.". ``validate_code`` below does the
+    # same job against the normalised value, and the unique index stays the backstop.
+    code = serializers.CharField(max_length=32)
 
     class Meta:
         model = PromotionCode
-        fields = ["id", "promotion", "code", "is_active", "max_redemptions", "redemption_count", "created_at"]
+        fields = ["id", "promotion", "code", "is_active", "is_public", "max_redemptions", "redemption_count", "created_at"]
         read_only_fields = ["id", "promotion", "redemption_count", "created_at"]
 
     def validate_code(self, value):
@@ -34,16 +41,27 @@ class PromotionCodeSerializer(serializers.ModelSerializer):
         if self.instance is not None:
             queryset = queryset.exclude(pk=self.instance.pk)
         if queryset.exists():
-            raise serializers.ValidationError("That code already exists.")
+            raise serializers.ValidationError("That code is already used by another offer.")
         return code
 
 
 class PromotionSerializer(ValidationCriteriaMixin, serializers.ModelSerializer):
+    """Admin view of a promotion.
+
+    ``codes`` is the read side: the panel in the edit dialog renders it and manages
+    each row through the dedicated code endpoints, which refuse to delete a code that
+    has order history. ``new_codes`` is the write side and only ever *creates* rows,
+    so a code-required offer can be launched in one save instead of having to be
+    drafted, saved, reopened and filled in. Removal and toggling stay on the guarded
+    endpoints; nothing here deletes a code.
+    """
+
     is_live = serializers.SerializerMethodField()
     redemption_count = serializers.SerializerMethodField()
     budget_used = serializers.SerializerMethodField()
     remaining_budget = serializers.SerializerMethodField()
     codes = PromotionCodeSerializer(many=True, read_only=True)
+    new_codes = PromotionCodeSerializer(many=True, required=False, write_only=True)
 
     class Meta:
         model = Promotion
@@ -55,10 +73,46 @@ class PromotionSerializer(ValidationCriteriaMixin, serializers.ModelSerializer):
             "budget_amount", "requires_code", "requires_email_verified", "is_featured",
             "landing_title", "landing_message", "banner_text", "terms_text", "cta_label",
             "validation_criteria",
-            "is_live", "redemption_count", "budget_used", "remaining_budget", "codes",
+            "is_live", "redemption_count", "budget_used", "remaining_budget", "codes", "new_codes",
             "created_at", "updated_at",
         ]
         read_only_fields = ["id", "slug", "is_live", "redemption_count", "budget_used", "remaining_budget", "codes", "created_at", "updated_at"]
+
+    def _write_codes(self, promotion, new_codes):
+        """Create the codes queued on this request alongside their promotion."""
+        for item in new_codes:
+            PromotionCode.objects.create(promotion=promotion, **item)
+
+    def validate_new_codes(self, value):
+        """Reject a batch that repeats itself before it reaches the unique index.
+
+        Each row is checked against the database on its own, so the same code typed
+        twice in one save would pass validation and then raise an IntegrityError mid
+        transaction, which the caller would only see as a generic 500.
+        """
+        seen = set()
+        for item in value:
+            code = item["code"]
+            if code in seen:
+                raise serializers.ValidationError(f"`{code}` is listed more than once.")
+            seen.add(code)
+        return value
+
+    @transaction.atomic
+    def create(self, validated_data):
+        # `new_codes` is not a model field, so it has to leave the payload before the
+        # promotion row is built. Both writes share one transaction.
+        new_codes = validated_data.pop("new_codes", [])
+        promotion = super().create(validated_data)
+        self._write_codes(promotion, new_codes)
+        return promotion
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        new_codes = validated_data.pop("new_codes", [])
+        promotion = super().update(instance, validated_data)
+        self._write_codes(promotion, new_codes)
+        return promotion
 
     def get_is_live(self, obj) -> bool:
         return obj.is_live
@@ -96,8 +150,13 @@ class PromotionSerializer(ValidationCriteriaMixin, serializers.ModelSerializer):
         status = attrs.get("status", getattr(self.instance, "status", Promotion.Status.DRAFT))
         if status == Promotion.Status.ACTIVE and attrs.get("requires_code", getattr(self.instance, "requires_code", False)):
             promotion = self.instance
-            codes = promotion.codes.filter(is_active=True) if promotion else PromotionCode.objects.none()
-            if not codes.exists():
+            has_code = promotion.codes.filter(is_active=True).exists() if promotion else False
+            # A code created by this very request counts, so an admin can launch a
+            # code-required offer in one save instead of draft -> add code -> activate.
+            has_code = has_code or any(
+                item.get("is_active", True) for item in attrs.get("new_codes", [])
+            )
+            if not has_code:
                 raise serializers.ValidationError({"requires_code": "Add an active code before activating this offer."})
         return attrs
 
@@ -105,6 +164,7 @@ class PromotionSerializer(ValidationCriteriaMixin, serializers.ModelSerializer):
 class PromotionPublicSerializer(serializers.ModelSerializer):
     is_live = serializers.SerializerMethodField()
     remaining = serializers.SerializerMethodField()
+    public_codes = serializers.SerializerMethodField()
 
     class Meta:
         model = Promotion
@@ -115,12 +175,20 @@ class PromotionPublicSerializer(serializers.ModelSerializer):
             "starts_at", "ends_at", "requires_code", "requires_email_verified", "is_featured",
             "landing_title", "landing_message", "banner_text", "terms_text", "cta_label",
             "validation_criteria",
-            "is_live", "remaining",
+            "is_live", "remaining", "public_codes",
         ]
         read_only_fields = fields
 
     def get_is_live(self, obj) -> bool:
         return obj.is_live
+
+    def get_public_codes(self, obj) -> list[str]:
+        """Codes a visitor may redeem without being told one.
+
+        Read off the prefetched ``codes`` relation (``.filter()`` would re-query per
+        offer); anything the admin kept private stays out of the payload entirely.
+        """
+        return [code.code for code in obj.codes.all() if code.is_active and code.is_public]
 
     def get_remaining(self, obj):
         if obj.total_redemption_limit is None:

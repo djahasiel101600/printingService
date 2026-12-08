@@ -77,7 +77,7 @@ class ActivePromotionsView(APIView):
         promotions = Promotion.objects.filter(status=Promotion.Status.ACTIVE).filter(
             Q(starts_at__isnull=True) | Q(starts_at__lte=now),
             Q(ends_at__isnull=True) | Q(ends_at__gt=now),
-        ).order_by("-is_featured", "-created_at")
+        ).prefetch_related("codes").order_by("-is_featured", "-created_at")
         return Response(PromotionPublicSerializer(promotions, many=True).data)
 
 
@@ -86,7 +86,9 @@ class PromotionDetailView(APIView):
 
     def get(self, request, slug):
         promotion = get_object_or_404(
-            Promotion, slug=slug, status__in=[Promotion.Status.ACTIVE, Promotion.Status.PAUSED, Promotion.Status.ENDED],
+            Promotion.objects.prefetch_related("codes"),
+            slug=slug,
+            status__in=[Promotion.Status.ACTIVE, Promotion.Status.PAUSED, Promotion.Status.ENDED],
         )
         return Response(PromotionPublicSerializer(promotion).data)
 

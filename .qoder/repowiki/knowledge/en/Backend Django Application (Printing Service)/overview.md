@@ -1,0 +1,1 @@
+Django-based backend for a print-on-demand service, exposing REST APIs and admin views across catalogue, orders, payments, promotions, printing, notifications, activity logging, accounts, pricing, and shared utilities.

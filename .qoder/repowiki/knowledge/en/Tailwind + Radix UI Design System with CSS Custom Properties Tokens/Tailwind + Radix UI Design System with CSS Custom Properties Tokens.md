@@ -7,53 +7,79 @@ scope:
 source_files:
     - frontend/tailwind.config.js
     - frontend/src/index.css
-    - frontend/package.json
     - frontend/src/components/ui/button.tsx
-    - frontend/src/lib/utils.ts
-    - frontend/postcss.config.js
+    - frontend/src/components/ui/badge.tsx
+    - frontend/src/components/ui/card.tsx
+    - frontend/src/components/ui/input.tsx
+    - frontend/src/components/ui/select.tsx
+    - frontend/src/components/ui/dialog.tsx
+    - frontend/src/components/ui/tabs.tsx
+    - frontend/src/components/ui/progress.tsx
+    - frontend/src/components/ui/switch.tsx
+    - frontend/src/components/ui/checkbox.tsx
+    - frontend/src/components/ui/radio-group.tsx
+    - frontend/src/components/ui/label.tsx
+    - frontend/src/components/ui/separator.tsx
+    - frontend/src/components/ui/sheet.tsx
+    - frontend/src/components/ui/skeleton.tsx
+    - frontend/src/components/ui/table.tsx
+    - frontend/src/components/ui/textarea.tsx
+    - frontend/src/components/ui/dropdown-menu.tsx
+    - frontend/src/components/ui/alert.tsx
 ---
 
 ## What system/approach is used
 
-The frontend (`frontend/`) is a React 18 / TypeScript application built with Vite and styled entirely with **Tailwind CSS v3** (see `tailwind.config.js`, `postcss.config.js`). The visual layer is composed of three cooperating layers:
-
-1. **Design tokens as CSS custom properties** — all colors, radii, and shadows are declared in `src/index.css` under `:root` as HSL triplets (e.g. `--primary: 221 78% 45%`, `--gold: 48 95% 52%`, `--brand-deep`, `--brand-bright`).
-2. **Tailwind theme mapping** — `tailwind.config.js` maps semantic Tailwind color names (`primary`, `secondary`, `destructive`, `muted`, `accent`, `card`, `border`, `input`, `ring`) plus domain-specific tokens (`info`, `progress`, `attention`, `success`, `danger`, `gold`, `brand.deep`, `brand.bright`) to those CSS variables via `hsl(var(--token))`. This means changing a token in one place re-themes every component.
-3. **Radix UI primitives + class-variance-authority (CVA)** — unstyled accessible primitives from `@radix-ui/*` are wrapped in local components under `src/components/ui/` (button, badge, dialog, select, tabs, table, etc.) that use CVA to declare variant/size APIs. Styling utilities come from `clsx` + `tailwind-merge` via the shared `cn()` helper in `src/lib/utils.ts`.
-
-A small set of hand-written utility classes lives in `@layer components` in `index.css` for recurring artwork shapes (`.brand-gradient`, `.brand-wash`, `.brand-shadow`, `.pill-gold`, `.pill-brand`, `.pill-soft`, `.brand-arc`, `.brand-base-line`, `.feature-strip*`, `.feature-check`). These are documented as "recurring shapes from the artwork" so pages adopt them with a single class instead of stacking arbitrary Tailwind values.
-
-Responsive strategy is mobile-first Tailwind breakpoints (`sm:` at 640px) combined with a `@media print` block that hides the app chrome and only renders elements marked `.print-poster` or `.print-receipt`.
-
-Dark mode is enabled via `darkMode: ["class"]` in `tailwind.config.js`, relying on the same CSS variable tokens being overridden under a `[data-theme="dark"]` scope elsewhere in the app.
+The frontend (`frontend/`) is a React 18 + TypeScript application built with Vite. Styling is driven by **Tailwind CSS v3** (configured via `tailwind.config.js`), layered on top of **CSS custom properties (CSS variables)** that act as design tokens, and composed through **Radix UI** primitive components (`@radix-ui/*`) wrapped in hand-authored component primitives under `src/components/ui/`. Variant-driven styling uses **class-variance-authority (cva)** combined with **clsx** and **tailwind-merge** for conditional class composition.
 
 ## Key files and packages
 
-- `frontend/tailwind.config.js` — theme extension: semantic color map, `boxShadow.card` / `boxShadow.brand`, `borderRadius.lg/md/sm/pill`.
-- `frontend/src/index.css` — CSS custom property tokens, base styles, `@layer components` brand shapes, `@media print` rules.
-- `frontend/package.json` — dependencies: `@radix-ui/*` (checkbox, dialog, dropdown-menu, label, progress, radio-group, select, separator, slot, switch, tabs), `class-variance-authority`, `clsx`, `lucide-react`, `sonner`, `tailwind-merge`, `react-router-dom`, `@tanstack/react-query`, `axios`, `qrcode.react`.
-- `frontend/src/components/ui/*.tsx` — primitive wrappers (button, badge, card, dialog, input, select, tabs, table, skeleton, sheet, alert, checkbox, progress, radio-group, separator, switch, textarea).
-- `frontend/src/lib/utils.ts` — `cn()` merging helper plus formatting helpers (`formatPeso`, `formatQuantityUnit`, `formatDateTime`).
-- `frontend/postcss.config.js` — PostCSS pipeline (autoprefixer + tailwindcss).
-- `frontend/tsconfig.app.json` — path alias `@/*` → `src/*` used by imports like `@/lib/utils`.
+- `frontend/tailwind.config.js` — Tailwind configuration; extends theme colors, shadows, border-radius from CSS variables; enables `darkMode: "class"`.
+- `frontend/src/index.css` — Root token definitions (`--background`, `--primary`, `--gold`, `--brand-deep`, `--brand-bright`, `--info`, `--progress`, `--attention`, `--success`, `--danger`, etc.), base layer styles, reusable brand surface classes (`.brand-gradient`, `.brand-wash`, `.brand-shadow`, `.card-shadow`, `.pill-gold`, `.pill-brand`, `.pill-soft`, `.brand-arc`, `.brand-base-line`, `.feature-strip*`, `.feature-check`), and print-scoped rules (`.print-poster`, `.print-receipt`).
+- `frontend/src/components/ui/*.tsx` — Primitive components (`button.tsx`, `badge.tsx`, `card.tsx`, `alert.tsx`, `input.tsx`, `select.tsx`, `tabs.tsx`, `dialog.tsx`, `progress.tsx`, `switch.tsx`, `checkbox.tsx`, `radio-group.tsx`, `label.tsx`, `separator.tsx`, `sheet.tsx`, `skeleton.tsx`, `table.tsx`, `textarea.tsx`, `dropdown-menu.tsx`) all built with `cva` variants.
+- `frontend/src/lib/utils.ts` — Exports the shared `cn(...)` helper used to merge variant classes.
+- `frontend/package.json` — Declares dependencies: `tailwindcss`, `autoprefixer`, `postcss`, `@radix-ui/*`, `class-variance-authority`, `clsx`, `tailwind-merge`, `lucide-react`, `sonner`, `react-router-dom`, `@tanstack/react-query`, `axios`, `qrcode.react`.
+- `frontend/postcss.config.js` — PostCSS pipeline (Tailwind → Autoprefixer).
 
 ## Architecture and conventions
 
-- **Token-driven palette.** Every color in the app flows through CSS variables defined in `index.css`. Comments in `index.css` explicitly state the design intent: royal blue is the action color, gold is the highlight ink, navy ink sits on a pale blue ground; status tones (`info`, `progress`, `attention`, `success`, `danger`) are deliberately kept off the royal-blue hue of `primary` so status never looks like a brand action, and `attention` stays orange so it is not mistaken for decorative gold.
-- **Semantic vs decorative separation.** `tailwind.config.js` comments distinguish two groups: *semantic status tones* (badge, order banner, stepper, admin queue read these) and *decorative brand extensions* (`gold`, `brand-deep`, `brand-bright`) which are decoration only and never status. The button variants document this rule inline: gold is reserved for the single money action per screen (place order, pay), never for status.
-- **Component API via CVA.** Each `ui/` component exposes a typed `variant` + `size` prop surface (see `button.tsx`), defaulting to `default`/`default`. Variants compose Tailwind classes; hover states use `filter: brightness(...)` when the base uses a gradient class (because `background-image` would win over `bg-*`).
-- **Class merging convention.** All className composition goes through `cn(...)` from `@/lib/utils`, which chains `clsx` and `tailwind-merge` so callers can safely override defaults.
-- **Brand shape layer.** Recurring artwork motifs (gradient band, gold pill, curved edge, check strip) are exposed as named classes in `@layer components` rather than duplicated inline.
-- **Print regions.** A dedicated `@media print` block hides `body *` and only reveals `.print-poster` / `.print-receipt` subtrees, positioning them fixed and centering them. On-screen Print buttons sit outside these regions so they never appear on paper.
-- **Typography.** No webfont is loaded; headings use the system stack (`ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`) with a tight letter-spacing (`-0.015em`) to match the flyer's weight without layout shift.
+### Token layer (CSS custom properties)
+All visual values live as HSL triplets in `:root` inside `index.css` and are consumed via `hsl(var(--token))`. The token set is documented in comments as three groups:
+
+1. **Base palette** — `--background`, `--foreground`, `--card`, `--border`, `--input`, `--ring`, `--radius`.
+2. **Brand extensions** — `--gold`, `--gold-foreground`, `--brand-deep`, `--brand-bright`. These are decorative only; comments explicitly state they must never be used for status.
+3. **Semantic status tones** — `--info`, `--progress`, `--attention`, `--success`, `--danger` (each paired with a `-foreground` counterpart). Comments document that these deliberately avoid the royal-blue hue of `--primary` so status can never be confused with a brand action.
+
+### Theme mapping
+`tailwind.config.js` maps semantic color names (`primary`, `secondary`, `destructive`, `muted`, `accent`, `card`, `info`, `progress`, `attention`, `success`, `danger`, `gold`, `brand.deep`, `brand.bright`) to the corresponding CSS variables. It also defines two brand-tinted box-shadows (`card`, `brand`) and border-radius tokens (`lg`, `md`, `sm`, `pill`).
+
+### Component primitives
+Each file under `src/components/ui/` follows the same shape:
+- A `cva` definition declares a base string plus `variants` (e.g. `variant`, `size`).
+- Variants reference Tailwind utility classes that in turn resolve to the token layer.
+- The exported component accepts `className` and merges it via `cn(...)`.
+- Example: `button.tsx` defines variants `default`, `destructive`, `outline`, `secondary`, `gold`, `ghost`, `link` and sizes `default`, `sm`, `lg`, `icon`; the `default` variant uses the `.brand-gradient` class from `index.css` and applies `shadow-brand` / `hover:brightness-110`.
+- Example: `badge.tsx` defines `default`, `secondary`, `destructive`, `outline`, `gold`, `brand`, `soft` variants.
+
+### Brand surfaces
+Reusable aesthetic shapes are exposed as single-purpose classes in `index.css` under `@layer components`: `.brand-gradient` (royal blue → gold gradient band), `.brand-wash` (pale blue wash), `.brand-shadow` / `.card-shadow` (blue-tinted elevation), `.pill-gold`, `.pill-brand`, `.pill-soft`, `.brand-arc`, `.brand-base-line`, `.feature-strip` / `.feature-strip-item` / `.feature-check`, and a responsive `@media (min-width: 640px)` rule that adds vertical dividers between strip items only on non-mobile layouts.
+
+### Print output
+A `@media print` block hides everything except elements carrying `.print-poster` or `.print-receipt`, positioning them fixed and centering them on the page. This supports the kiosk QR poster and order receipt use cases.
+
+### Dark mode
+`darkMode: ["class"]` in `tailwind.config.js` means dark-mode toggling is driven by adding a `dark` class on an ancestor element; token values would be overridden in a `@layer base { .dark { ... } }` block (the current `index.css` only defines light-mode tokens).
+
+### Typography
+Body text uses a system font stack (`ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`) with no webfont request. Headings `h1`–`h3` get a small negative letter-spacing (`-0.015em`) to match the flyer's weight without layout shift.
 
 ## Conventions and constraints observed
 
-- Colors are consumed as `hsl(var(--token))` throughout Tailwind config and component classes; hard-coded hex colors for palette values are avoided in favor of the CSS variables.
-- Status semantics (`info`, `progress`, `attention`, `success`, `danger`) must never be expressed with the `primary` hue; this is enforced by the explicit comment in `index.css` and the separate token groupings in `tailwind.config.js`.
-- Gold (`--gold`) is treated as a decorative highlight, not a status color — the button variant comment reserves it for the single monetary action per screen.
-- Buttons use `rounded-pill` (999px radius) consistently, reflecting the shop artwork's rounded-badge aesthetic.
-- Brand surfaces use the `brand-gradient` / `brand-wash` / `brand-shadow` classes from `index.css` rather than ad-hoc gradients.
-- Responsive behavior uses Tailwind's `sm:` breakpoint (640px); for example, `.feature-strip-item + .feature-strip-item` applies its left border only above 640px.
-- Dark mode is opt-in via the `class` strategy (`darkMode: ["class"]`), meaning a parent element must carry the dark-mode class for tokens to switch.
-- Print output is scoped exclusively to elements carrying `.print-poster` or `.print-receipt`; everything else is hidden.
+- **Colors are never hardcoded hex literals in component code.** All colors flow through `hsl(var(--token))` and are surfaced as Tailwind semantic color names; new hues should be added as CSS variables first, then mapped in `tailwind.config.js`.
+- **Status vs. brand separation is enforced by documentation.** Comments in `index.css` and `button.tsx` state that status tokens (`info`, `progress`, `attention`, `success`, `danger`) must not share the royal-blue hue of `--primary`, and that `gold` is a highlight ink used only for decorative purposes and the single money action (place order / pay) — never for status.
+- **Pill-shaped controls are the default.** Button and badge base strings include `rounded-pill` (999px radius); square corners are reserved for specific contexts.
+- **Variant-driven styling is mandatory for new UI primitives.** New components under `src/components/ui/` should follow the `cva` + `cn` pattern already established by every existing primitive.
+- **Brand surface classes are the single source of truth for recurring shapes.** Pages adopt `.brand-gradient`, `.brand-wash`, `.brand-shadow`, `.card-shadow`, `.pill-*`, `.brand-arc`, `.brand-base-line`, `.feature-strip*` rather than re-implementing gradients or spacing inline.
+- **Responsive behavior lives in Tailwind utilities or scoped `@media` blocks.** The feature strip divider is gated behind `@media (min-width: 640px)`; mobile-first stacking is the baseline.
+- **Print regions are opt-in via explicit classes.** Only elements marked `.print-poster` or `.print-receipt` survive `@media print`.
+- **Dark mode is opt-in via the `class` strategy.** Because `darkMode: ["class"]` is configured, any dark-theme overrides must be placed in a `.dark` selector within `@layer base`.

@@ -1221,3 +1221,158 @@ class PromotionCodeAPITests(PromotionTestCase):
         self.assertEqual(customer_client.post(url, {"code": "SNEAK"}, format="json").status_code, 403)
         self.assertFalse(PromotionCode.objects.filter(code="SNEAK").exists())
 
+    def test_a_promotion_can_be_created_together_with_its_codes(self):
+        created = self.admin_client.post("/api/admin/promotions/", {
+            "name": "Launch offer",
+            "benefit_type": "percentage",
+            "value": 20,
+            "status": "active",
+            "requires_code": True,
+            "new_codes": [
+                {"code": " welcome 20 ", "max_redemptions": 50, "is_public": True},
+                {"code": "PARTNER"},
+            ],
+        }, format="json")
+        self.assertEqual(created.status_code, 201, created.content)
+        promotion = Promotion.objects.get(pk=created.json()["id"])
+        rows = {row.code: row for row in promotion.codes.all()}
+        self.assertEqual(sorted(rows), ["PARTNER", "WELCOME20"])
+        self.assertEqual(rows["WELCOME20"].max_redemptions, 50)
+        # `is_public` defaults on, so a launch code is redeemable from the offer page
+        # without the admin ticking anything else.
+        self.assertTrue(rows["PARTNER"].is_public)
+        # The codes in the batch satisfy the activation rule: one save, live offer.
+        self.assertTrue(created.json()["is_live"])
+
+    def test_activating_a_coded_offer_without_a_code_is_still_blocked(self):
+        response = self.admin_client.post("/api/admin/promotions/", {
+            "name": "Codeless", "benefit_type": "percentage", "value": 10, "status": "active",
+            "requires_code": True,
+        }, format="json")
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn("requires_code", response.json())
+        self.assertFalse(Promotion.objects.filter(name="Codeless").exists())
+
+    def test_a_code_repeated_within_one_batch_is_a_validation_error(self):
+        response = self.admin_client.post("/api/admin/promotions/", {
+            "name": "Duplicated", "benefit_type": "percentage", "value": 10, "status": "draft",
+            "requires_code": True, "new_codes": [{"code": "SAME"}, {"code": "same"}],
+        }, format="json")
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn("new_codes", response.json())
+        self.assertFalse(Promotion.objects.filter(name="Duplicated").exists())
+        self.assertFalse(PromotionCode.objects.filter(code="SAME").exists())
+
+    def test_a_code_that_already_exists_names_the_offending_row(self):
+        other = self.promotion(name="Other campaign")
+        PromotionCode.objects.create(promotion=other, code="TAKEN")
+        response = self.admin_client.post("/api/admin/promotions/", {
+            "name": "Partial", "benefit_type": "percentage", "value": 10, "status": "draft",
+            "requires_code": True, "new_codes": [{"code": "FREE"}, {"code": "TAKEN"}],
+        }, format="json")
+        self.assertEqual(response.status_code, 400, response.content)
+        # DRF reports nested `many=True` failures keyed by list index, which is what
+        # lets the form point at the rejected row instead of failing the whole save.
+        self.assertEqual(
+            response.json()["new_codes"], {"1": {"code": ["That code is already used by another offer."]}},
+        )
+        self.assertFalse(Promotion.objects.filter(name="Partial").exists())
+
+    def test_a_database_failure_leaves_no_promotion_behind(self):
+        # Nothing wraps serializer.save() in a transaction, so the serializer owns the
+        # all-or-nothing promise: a failed code row cannot orphan a promotion.
+        with patch(
+            "apps.promotions.models.PromotionCode.save", side_effect=[None, RuntimeError("insert failed")],
+        ):
+            response = self.admin_client.post("/api/admin/promotions/", {
+                "name": "Half saved", "benefit_type": "percentage", "value": 10, "status": "draft",
+                "new_codes": [{"code": "A1"}, {"code": "A2"}],
+            }, format="json")
+        self.assertEqual(response.status_code, 500, response.content)
+        self.assertFalse(Promotion.objects.filter(name="Half saved").exists())
+
+    def test_public_flag_round_trips_through_the_code_endpoints(self):
+        promotion = self.promotion(name="Toggleable", requires_code=True)
+        created = self.admin_client.post(
+            f"/api/admin/promotions/{promotion.pk}/codes/",
+            {"code": "HIDDEN", "is_public": False}, format="json",
+        )
+        self.assertEqual(created.status_code, 201, created.content)
+        self.assertFalse(created.json()["is_public"])
+
+        toggled = self.admin_client.patch(
+            f"/api/admin/promotions/codes/{created.json()['id']}/", {"is_public": True}, format="json",
+        )
+        self.assertEqual(toggled.status_code, 200, toggled.content)
+        self.assertTrue(toggled.json()["is_public"])
+        self.assertEqual(
+            PromotionCode.objects.get(pk=created.json()["id"]).code, "HIDDEN",
+        )
+
+
+class PromotionCodeVisibilityTests(PromotionTestCase):
+    """What a visitor may see and redeem without being handed a code."""
+
+    def setUp(self):
+        self.api = APIClient()
+
+    def seed(self, **overrides):
+        promotion = self.promotion(name="Twenty percent off", value=20, requires_code=True, **overrides)
+        PromotionCode.objects.create(promotion=promotion, code="OPEN", is_public=True)
+        PromotionCode.objects.create(promotion=promotion, code="VIP", is_public=False)
+        PromotionCode.objects.create(promotion=promotion, code="RETIRED", is_public=True, is_active=False)
+        return promotion
+
+    def test_public_payload_lists_active_public_codes_only(self):
+        promotion = self.seed()
+        detail = self.api.get(f"/api/promotions/{promotion.slug}/")
+        self.assertEqual(detail.status_code, 200, detail.content)
+        self.assertEqual(detail.json()["public_codes"], ["OPEN"])
+        self.assertNotIn("VIP", detail.content.decode())
+        self.assertNotIn("RETIRED", detail.content.decode())
+
+        listed = self.api.get("/api/promotions/active/")
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(listed.json()[0]["public_codes"], ["OPEN"])
+
+    def test_landing_page_reveals_the_public_code_and_carries_it_into_checkout(self):
+        promotion = self.seed()
+        response = self.api.get(f"/offers/{promotion.slug}/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Use code")
+        self.assertContains(response, "OPEN")
+        # The claim button hands the code to the order page, which already reads it
+        # from the query string, so the customer redeems without typing anything.
+        self.assertContains(response, "code=OPEN")
+        self.assertNotContains(response, "VIP")
+
+    def test_landing_page_stays_quiet_when_no_code_is_shareable(self):
+        promotion = self.promotion(name="Private only", requires_code=True)
+        PromotionCode.objects.create(promotion=promotion, code="SECRET", is_public=False)
+        response = self.api.get(f"/offers/{promotion.slug}/")
+        self.assertContains(response, promotion.name)
+        self.assertNotContains(response, "SECRET")
+        self.assertNotContains(response, "Use code")
+
+    def test_a_shown_code_actually_redeems_at_checkout(self):
+        self.seed()
+        response = self.api.post("/api/orders/quote/", {
+            "order_mode": "catalogue",
+            "product_id": self.product.pk,
+            "product_quantity": 1,
+            "promotion_code": "OPEN",
+        }, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["discount_total"], 600)
+
+    def test_a_withheld_code_still_works_for_the_customer_who_has_it(self):
+        self.seed()
+        response = self.api.post("/api/orders/quote/", {
+            "order_mode": "catalogue",
+            "product_id": self.product.pk,
+            "product_quantity": 1,
+            "promotion_code": "VIP",
+        }, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["discount_total"], 600)
+

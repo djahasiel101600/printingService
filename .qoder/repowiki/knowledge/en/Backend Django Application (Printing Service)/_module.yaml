@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: ""
-title: Django Printing Service Backend
+title: Backend Django Application (Printing Service)
 scope: []
 source_files: []
 depends_on: []

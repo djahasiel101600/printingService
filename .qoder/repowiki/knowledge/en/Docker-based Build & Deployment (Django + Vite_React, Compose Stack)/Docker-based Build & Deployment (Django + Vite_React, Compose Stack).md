@@ -13,107 +13,80 @@ source_files:
     - frontend/vite.config.ts
     - docker-compose.yml
     - docker-compose.dev.yml
-    - DOCKER.md
-    - SETUP.md
     - backend/tools/run_backup.sh
     - backend/tools/backup.py
     - backend/tools/restore.py
+    - DOCKER.md
+    - SETUP.md
 ---
 
 ## What system/approach is used
 
-The project is built and deployed as a **multi-container Docker stack** orchestrated by Docker Compose. There are no Makefiles or CI pipelines in the repository; the build surface consists of:
+The project has no Makefile or CI pipeline. Build and deployment are driven entirely by **Docker**:
 
-- `backend/Dockerfile` — Python 3.12 slim image with pip-installed Django dependencies.
-- `frontend/Dockerfile` — two-stage: `node:22-alpine` builds the Vite/React SPA, then `nginx:1.27-alpine` serves it.
-- `docker-compose.yml` — production stack (backend, worker, beat, frontend, PostgreSQL, Redis).
-- `docker-compose.dev.yml` — development override (SQLite, mock providers, console email, port mapping).
-- `backend/entrypoint.sh` — container bootstrap script (wait for DB, migrate, collectstatic, gunicorn).
-- `backend/tools/run_backup.sh`, `backend/tools/backup.py`, `backend/tools/restore.py` — backup/restore tooling invoked via a Compose profile.
+- Backend image: `backend/Dockerfile` — Python 3.12 slim, installs `requirements.txt`, copies source, creates an unprivileged `appuser`, and sets `entrypoint.sh` as the container entry point.
+- Frontend image: `frontend/Dockerfile` — multi-stage build using `node:22-alpine` to run `npm ci && npm run build`, then a runtime stage based on `nginx:1.27-alpine` that serves the built SPA and reverse-proxies `/api`, `/django-admin`, `/static`, `/media` to the backend.
+- Orchestration: `docker-compose.yml` (production) and `docker-compose.dev.yml` (development override).
+- Entrypoint bootstrapping: `backend/entrypoint.sh` waits for PostgreSQL, runs migrations, collects static files, optionally seeds demo data, then execs gunicorn.
+- Documentation of the whole flow lives in `DOCKER.md` and `SETUP.md`.
+
+There is no separate CI configuration file in the repository; the documented workflow is `docker compose up -d --build` from the repo root.
 
 ## Key files and packages
 
 | File | Role |
 |------|------|
-| `backend/Dockerfile` | Base image, dependency install, user setup, healthcheck, entrypoint install |
-| `backend/entrypoint.sh` | Startup orchestration (DB wait → migrate → collectstatic → gunicorn) |
-| `backend/requirements.txt` | Pinned dependency ranges (`Django>=5.2,<5.3`, `celery[redis]>=5.4,<6`, etc.) |
-| `frontend/Dockerfile` | Multi-stage Vite build + nginx runtime |
-| `frontend/package.json` | Scripts: `dev`, `build` (`tsc -b && vite build`), `test` (`vitest run`) |
-| `frontend/vite.config.ts` | Vite config with `@` alias, jsdom vitest environment |
-| `docker-compose.yml` | Full service graph, shared env block, volumes, networks, profiles |
-| `docker-compose.dev.yml` | Dev overrides using Compose v2.24+ `!reset` tag |
-| `DOCKER.md` | Deployment, backup/restore, health-check, and troubleshooting runbook |
-| `SETUP.md` | Local dev, env vars, seed data, Epson/PayMongo setup |
-| `backend/tools/run_backup.sh` | Wrapper that quiesces writers, runs `backup.py`, restarts services |
-| `backend/tools/backup.py` | Creates AES-256-GCM encrypted bundle (pg_dump + media tar + manifest) |
-| `backend/tools/restore.py` | Verify-only and staged restore into explicit targets |
+| `backend/Dockerfile` | Builds the Django/gunicorn image; pins `python:3.12-slim`, installs `postgresql-client-16` for backups, creates `/app/data`, `/app/media`, `/app/staticfiles`, `/backups`, `/offsite`, `/restore-media` owned by uid 1000 `appuser`. |
+| `backend/entrypoint.sh` | Production config validation (`validate_production`), DB wait loop, `migrate`, `collectstatic`, optional `seed_demo`, then `gunicorn print_service.wsgi:application` with `--worker-class gthread`, workers/threads/timeout/keep-alive read from env. |
+| `backend/requirements.txt` | Declares `Django>=5.2,<5.3`, DRF, simplejwt, cors-headers, Pillow, pypdf/pypdfium2, requests, python-dotenv, gunicorn, psycopg[binary], celery[redis], redis, cryptography, filetype, prometheus-client. |
+| `frontend/Dockerfile` | Two-stage: `node:22-alpine` build stage running `npm ci` then `npm run build` (which runs `tsc -b && vite build`); nginx runtime stage copying `dist` into `/usr/share/nginx/html`. The API base URL is baked at build time via `ARG VITE_API_URL=/api`. |
+| `frontend/package.json` | Scripts: `dev` (vite), `build` (tsc + vite), `preview`, `test` (vitest), `check:file-url`. Dependencies include React 18, react-router-dom, axios, @tanstack/react-query, Radix UI, tailwind-merge. |
+| `frontend/vite.config.ts` | React plugin, `@` alias to `./src`, dev server on port 5173, vitest globals/jsdom setup. |
+| `docker-compose.yml` | Defines `printservice-backend`, `printservice-worker`, `printservice-beat`, `printservice-backup` (profile `backup`), `printservice-frontend`, `printservice-db` (postgres:16-alpine), `printservice-redis` (redis:7-alpine). Uses YAML anchors for shared environment blocks. No ports published; ingress goes through cloudflared on external network `jdp-network`. |
+| `docker-compose.dev.yml` | Development overrides: `DJANGO_ENV=development`, `DEBUG=True`, SQLite, mock Epson/PayMongo, console email, single worker/concurrency, exposes frontend port 8080, excludes postgres service behind profile `postgres`. Requires Docker Compose v2.24+ for `!reset`. |
+| `backend/tools/run_backup.sh` | Host wrapper that stops backend/worker/beat with a 660s grace period, runs `tools/backup.py`, and restarts them in an EXIT trap. |
+| `backend/tools/backup.py` / `restore.py` | Encrypted (AES-256-GCM) bundle of pg_dump custom archive + media tar + authenticated JSON manifest (SHA-256 checksums, migration count, financial totals, release ID). |
+| `DOCKER.md` | Full operational runbook: prerequisites, env setup, tunnel wiring, first-time setup, health checks, backup/restore drill, cron/systemd scheduling. |
 
 ## Architecture and conventions
 
-### Image construction
+### Image layering convention
+Both Dockerfiles copy dependency manifests (`requirements.txt`, `package.json` + `package-lock.json`) before the rest of the source so that source edits do not bust the pip/npm cache layer. Comments in both files explicitly state this intent.
 
-- Backend image uses `python:3.12-slim`; dependencies are copied and installed before source (`COPY requirements.txt` first) to preserve layer cache on code changes.
-- The backend image installs `postgresql-client-16` so `pg_dump` matches the bundled server version; the Debian codename is derived from `/etc/os-release` rather than pinning a release.
-- A non-root `appuser` (uid 1000) owns `/app`, `/backups`, `/offsite`, `/restore-media`. Persistent directories `/app/data`, `/app/media`, `/app/staticfiles` are created at build time.
-- CRLF normalization of `entrypoint.sh` happens inside the image (`python -c ... replace(b'\r\n', b'\n')`).
-- Frontend uses a multi-stage build: `node:22-alpine` stage runs `npm ci` then `npm run build` (which itself runs `tsc -b && vite build`); the runtime stage is `nginx:1.27-alpine` serving `dist`.
-- The frontend API base URL is baked at build time via `ARG VITE_API_URL=/api` (overridable through Compose `args.VITE_API_URL`).
+### Multi-stage frontend build
+The frontend is compiled once during the image build; the runtime image only contains the nginx binary plus the static `dist` output. The API base URL is injected at build time via `VITE_API_URL` (default `/api`), which keeps requests same-origin so nginx can proxy them without CORS.
 
-### Service composition
+### Shared backend image, different commands
+`docker-compose.yml` builds the backend image once and reuses it for four services: the gunicorn web process, a Celery worker, a Celery beat scheduler, and a one-shot backup runner. Worker/beat containers pass an explicit command after the entrypoint, which short-circuits the migration/collectstatic/gunicorn block and just executes the passed command.
 
-- `printservice-backend` — gunicorn process, binds `0.0.0.0:${PORT:-8000}` with `--worker-class gthread`, workers/threads/timeout/keepalive read from env.
-- `printservice-worker` — same image, command `celery -A print_service worker --queues=default,printing,notifications,maintenance`.
-- `printservice-beat` — `celery -A print_service beat` with schedule persisted to `/app/data/celerybeat-schedule`.
-- `printservice-frontend` — nginx SPA host; also reverse-proxies `/api`, `/django-admin`, `/static`, `/media` to the backend.
-- `printservice-db` — `postgres:16-alpine`.
-- `printservice-redis` — `redis:7-alpine` with appendonly and `requirepass`.
-- `printservice-backup` — `profiles: ["backup"]`, runs `tools/backup.py`; not part of the default stack.
+### Environment-driven configuration
+All runtime behavior is controlled by environment variables defined in `x-backend-environment` anchor and `.env.example`. Required production variables use `${VAR:?set ...}` syntax so Compose fails fast if they are missing. The development override uses `DJANGO_ENV=development` to skip `validate_production` and switch to SQLite.
 
-Environment variables are centralized in the `x-backend-environment` anchor and spread across services via YAML anchors (`<<: *backend-environment`). Required secrets use `${VAR:?error}` syntax so Compose fails fast if unset.
+### Health checks everywhere
+Every service defines a health check: backend polls `/api/health/ready/`, frontend polls `/readyz` via wget, postgres uses `pg_isready`, redis uses `redis-cli ping`, worker uses `celery inspect ping`, beat checks the schedule file exists.
 
-### Entrypoint behavior
+### Persistent volumes
+Data, media, postgres, redis, backup bundles, offsite storage, and restore staging are all named volumes declared at the bottom of `docker-compose.yml`. Neither database nor media may be baked into an image.
 
-`entrypoint.sh` performs these steps in order:
-1. If `DJANGO_ENV=production`, run `python manage.py validate_production`.
-2. Default `DB_ENGINE` to `postgres` in prod, `sqlite` otherwise.
-3. If `DB_ENGINE=postgres`, poll `DB_HOST:DB_PORT` until reachable (up to 60 iterations, 2s sleep).
-4. If an explicit command was passed (Celery containers), skip migrations and exec the command.
-5. Otherwise, if `RUN_MIGRATIONS=true`, run `migrate --noinput` then `collectstatic --noinput`.
-6. If `RUN_SEED_DEMO=true`, run `seed_demo`.
-7. `exec gunicorn print_service.wsgi:application ...`.
+### Non-root user
+The backend image creates uid 1000 `appuser` and chowns `/app`, `/backups`, `/offsite`, `/restore-media`; named volumes inherit this ownership so bind-mounts are never root-owned.
 
-### Health checks
+### Backup/restore policy
+RPO = 24 hours daily at 02:15 Asia/Manila (18:15 UTC), RTO = 4 hours, local retention 30 days with minimum 7 valid bundles retained, offsite retention 90 days plus 12 monthly copies enforced externally. Backups are triggered via cron or systemd timer calling `run_backup.sh`, which quiesces writers before invoking `backup.py`.
 
-Each service declares a healthcheck:
-- Backend: HTTP GET to `http://127.0.0.1:8000/api/health/ready/` with `X-Forwarded-Proto: https`.
-- Frontend: `wget --spider http://127.0.0.1/readyz`.
-- DB: `pg_isready`.
-- Redis: `redis-cli ping`.
-- Worker: `celery inspect ping`.
-- Beat: `test -s /app/data/celerybeat-schedule`.
+## Conventions and constraints
 
-### Logging
-
-Backend and frontend logging use the `json-file` driver with `max-size: 10m` and `max-file` rotation (5 for backend, 3 for frontend).
-
-### Backup/restore
-
-- `run_backup.sh` stops backend/worker/beat with a 660-second grace period, invokes `backup.py`, and restarts them in an `EXIT` trap even on failure.
-- `backup.py` produces a PostgreSQL custom-format dump, a tar of the private media tree (including empty dirs), and an authenticated JSON manifest (counts, SHA-256 checksums, migration count, financial totals, release ID, configuration names). Payload is AES-256-GCM encrypted; manifest HMAC-SHA256 authenticated.
-- `restore.py` refuses the source database name and any non-empty target; verifies manifest/HMAC, encryption tag, dump, financial totals, migration count, and every media checksum before restoring.
-- Retention policy documented in `DOCKER.md`: RPO 24h, RTO 4h, daily offsite, 30-day local retention keeping newest 7 bundles, quarterly restore drills.
-
-### Conventions and constraints observed
-
-- Dependencies are pinned with range constraints (e.g. `Django>=5.2,<5.3`, `celery[redis]>=5.4,<6`) in `requirements.txt`; `package-lock.json` pins the frontend.
-- Production requires PostgreSQL; SQLite is only enabled by `docker-compose.dev.yml`.
-- Production startup rejects SQLite, provider mocks, and console email (enforced by `validate_production` called from the entrypoint when `DJANGO_ENV=production`).
-- Secrets are injected exclusively through environment variables; `.env.example` is the template, never committed secrets.
-- No ports are published in the production compose file; ingress goes through cloudflared to the frontend on `jdp-network` (an external network declared in compose).
-- The frontend is the single ingress target; nginx proxies `/api`, `/django-admin`, `/static`, `/media` to the backend.
-- Celery worker/beat share the backend image but pass an explicit command, which short-circuits the web-only startup path in `entrypoint.sh`.
-- `RUN_MIGRATIONS=false` is set on worker and beat services so only the backend applies migrations.
-- Volume names (`printservice-data`, `printservice-media`, `printservice-postgres`, `printservice-redis`, `printservice-backups`, `printservice-backups-offsite`, `printservice-restore-media`) are declared centrally.
-- Healthchecks use `interval`/`timeout`/`start_period`/`retries` consistently across services.
-- Development uses Compose v2.24+ features (`!reset` tag) to override `depends_on` without duplicating the whole service block.
+- **Build the stack with Compose**: `docker compose up -d --build` from the repo root; individual images can also be built with `docker build -t printservice-backend ./backend` and `docker build -t printservice-frontend ./frontend` (documented in each Dockerfile header).
+- **Frontend build script is `npm run build`**, which runs `tsc -b && vite build`; output lands in `frontend/dist/`.
+- **Backend dependencies are pinned with ranges** in `requirements.txt` (e.g. `Django>=5.2,<5.3`, `gunicorn>=23.0,<24.0`, `psycopg[binary]>=3.2,<4.0`, `celery[redis]>=5.4,<6`, `redis>=5.0,<7`, `cryptography>=44,<47`).
+- **Production requires PostgreSQL**; SQLite is development-only and rejected by `validate_production` when `DJANGO_ENV=production`.
+- **Required secrets must be present**: `SECRET_KEY`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS`, `DB_PASSWORD`, `REDIS_PASSWORD`, `FIELD_ENCRYPTION_KEY`, `METRICS_TOKEN`, `DEFAULT_FROM_EMAIL`, and provider keys (`EPSON_*`, `PAYMONGO_*`) fail Compose startup via `${VAR:?...}`.
+- **No ports are published** in production; the frontend is the sole ingress target for the cloudflared tunnel on the external `jdp-network`.
+- **Worker/beat disable migrations**: they set `RUN_MIGRATIONS=False` because the backend service owns `migrate` and `collectstatic`.
+- **Backup service is opt-in**: it is gated behind the `backup` Compose profile and is excluded from the default stack.
+- **Health probes are part of the image**: `HEALTHCHECK` directives exist in both Dockerfiles and are mirrored in Compose service definitions.
+- **Logging is centralized**: backend and frontend services use `json-file` driver with `max-size: 10m` and `max-file` limits.
+- **Development requires Docker Compose v2.24+** because the dev override uses the `!reset` tag to replace `depends_on` lists.
+- **Database migration order rule**: apply backend migrations before deploying the frontend so catalogue endpoints and order snapshot fields are available (stated in `SETUP.md`).
+- **Restore safety rules**: `restore.py` refuses the source database name and every non-empty database/media target, verifies manifest HMAC, encryption tag, database dump, financial totals, migration count, and every media checksum before reporting success.
+- **Backup consistency rule**: the host wrapper must be used rather than invoking `backup.py` directly against a live, writable stack; external database writers must also be quiesced.

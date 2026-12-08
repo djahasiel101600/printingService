@@ -1,1 +1,0 @@
-Run migrations and the dev server via `python manage.py migrate` / `runserver` from `backend/` after activating the virtual environment declared by `.venv/`; production uses `gunicorn` behind the `backend/Dockerfile`. Environment variables come from `.env` (copied from `.env.example`).

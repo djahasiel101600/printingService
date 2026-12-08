@@ -3,11 +3,11 @@ schema_version: 1
 locale: en-US
 branch: main
 nodes_managed: true
-exported_at: "2026-12-05T06:28:28Z"
+exported_at: "2026-12-08T13:16:32Z"
 modules:
     "":
-        dir_name: Django Printing Service Backend
-        title: Django Printing Service Backend
+        dir_name: Backend Django Application (Printing Service)
+        title: Backend Django Application (Printing Service)
         scope: []
         source_files: []
         children: []

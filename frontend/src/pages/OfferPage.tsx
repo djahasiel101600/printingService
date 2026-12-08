@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Sparkles } from "lucide-react";
+import { ArrowRight, Copy, Sparkles, Ticket } from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
 
 import { AsyncBoundary } from "@/components/AsyncBoundary";
 import { PromotionBenefitBadge } from "@/components/PromotionBenefitBadge";
@@ -39,9 +40,28 @@ export default function OfferPage() {
   }, [promotionQuery.data, searchParams, slug]);
 
   const promotion = promotionQuery.data;
+  // Only codes the admin published reach this page; a code-required offer with an
+  // empty list means every code for it is private and must arrive some other way.
+  const publicCodes = promotion?.public_codes ?? [];
+  const redeemCode = promotion?.requires_code ? publicCodes[0] : undefined;
+
   const orderParams = new URLSearchParams({ mode: "catalogue" });
   if (product) orderParams.set("product", String(product.id));
   orderParams.set("promotion", slug);
+  // Checkout already reads `?code=`, so carrying it here means the discount lands on
+  // the order without the customer copying anything.
+  if (redeemCode) orderParams.set("code", redeemCode);
+
+  function copyCode(code: string) {
+    if (!navigator.clipboard) {
+      toast.error("This browser cannot copy for you — select the code and copy it manually.");
+      return;
+    }
+    navigator.clipboard
+      .writeText(code)
+      .then(() => toast.success("Code copied."))
+      .catch(() => toast.error("Couldn't copy the code — select it and copy manually."));
+  }
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -85,6 +105,21 @@ export default function OfferPage() {
                     <p className="mt-1 text-sm text-muted-foreground">Regular price {formatPeso(product.price_peso)} per {product.unit_label}</p>
                   </div>
                 </div>
+              )}
+              {promotion.requires_code && (
+                publicCodes.length > 0 ? (
+                  <div className="rounded-xl border border-primary/30 bg-primary/5 p-4">
+                    <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-primary"><Ticket className="h-4 w-4" aria-hidden="true" /> Your promo code</p>
+                    <div className="mt-3 flex flex-wrap items-center gap-3">
+                      <p className="rounded-lg bg-background px-4 py-2 font-mono text-xl font-bold tracking-[0.2em] text-foreground ring-1 ring-primary/30">{publicCodes[0]}</p>
+                      <Button type="button" variant="outline" size="sm" onClick={() => copyCode(publicCodes[0])}><Copy className="mr-1 h-4 w-4" aria-hidden="true" /> Copy code</Button>
+                    </div>
+                    <p className="mt-3 text-sm text-muted-foreground">We fill this in for you when you continue below — you only need it if you change the offer or type a different code.</p>
+                    {publicCodes.length > 1 && <p className="mt-1 text-xs text-muted-foreground">This offer also accepts {publicCodes.slice(1).join(", ")}.</p>}
+                  </div>
+                ) : (
+                  <p className="rounded-xl bg-muted p-3 text-sm font-medium">This offer needs a code. We are not allowed to show it here, so use the one from the post, message or receipt that sent you.</p>
+                )
               )}
               {promotion.terms_text && <div className="text-sm text-muted-foreground"><h2 className="font-semibold text-foreground">Offer details</h2><p className="mt-2 whitespace-pre-line">{promotion.terms_text}</p></div>}
               {promotion.is_live ? (

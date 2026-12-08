@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Plus, Trash2 } from "lucide-react";
+import { Loader2, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -29,8 +29,8 @@ import { apiErrorMessage } from "@/lib/api";
 import { centavosToPesoInput, pesoToCentavos } from "@/lib/catalogue";
 import {
   createPromotion,
-  createPromotionCode,
   deletePromotionCode,
+  promotionCodeErrors,
   updatePromotion,
   updatePromotionCode,
 } from "@/lib/promotions";
@@ -43,6 +43,29 @@ interface PromotionFormProps {
   products: CatalogueProduct[];
   onClose: () => void;
   onSaved: () => void;
+}
+
+/** A code the admin queued but has not written yet; sent as `new_codes` on save. */
+interface PendingCode {
+  code: string;
+  max_redemptions: number | null;
+  is_public: boolean;
+}
+
+/** Codes are stored upper-case with no spaces, so the input never shows anything else. */
+function normalizeCode(value: string): string {
+  return value.toUpperCase().replace(/\s/g, "");
+}
+
+/**
+ * First draft of a code from what the admin already typed, so a campaign called
+ * "Welcome back" at 20% offers `WELCOMEBACK20` instead of an empty box.
+ */
+export function suggestCode(name: string, benefitType: PromotionBenefitType, value: string): string {
+  const words = name.toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+  const stem = (words.slice(0, 3).join("") || "OFFER").slice(0, 20);
+  const tag = benefitType === "percentage" && value ? normalizeCode(value) : "";
+  return `${stem}${tag}`.slice(0, 32);
 }
 
 function localDateTime(value: string | null): string {
@@ -88,6 +111,10 @@ export default function PromotionForm({ open, promotion, products, onClose, onSa
   });
   const [newCode, setNewCode] = useState("");
   const [codeLimit, setCodeLimit] = useState("");
+  const [codeIsPublic, setCodeIsPublic] = useState(true);
+  const [pendingCodes, setPendingCodes] = useState<PendingCode[]>([]);
+  // Rejections the server sent back for a queued row, keyed by its index.
+  const [codeErrors, setCodeErrors] = useState<Record<number, string>>({});
 
   useEffect(() => {
     if (!open) return;
@@ -125,10 +152,42 @@ export default function PromotionForm({ open, promotion, products, onClose, onSa
     });
     setNewCode("");
     setCodeLimit("");
+    setCodeIsPublic(true);
+    setPendingCodes([]);
+    setCodeErrors({});
   }, [open, promotion]);
 
   function field<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
     setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  const suggested = suggestCode(form.name, form.benefit_type, form.value);
+  const savedActiveCodes = (promotion?.codes ?? []).filter((code) => code.is_active);
+  // Mirrors the server rule in `PromotionSerializer.validate()`: an active,
+  // code-required offer has to leave this dialog with something to redeem.
+  const needsACode =
+    form.requires_code && form.status === "active" && savedActiveCodes.length + pendingCodes.length === 0;
+
+  function queueCode() {
+    const code = normalizeCode(newCode).slice(0, 32);
+    if (!code) return;
+    if (pendingCodes.some((row) => row.code === code) || (promotion?.codes ?? []).some((row) => row.code === code)) {
+      toast.error(`${code} is already on this offer.`);
+      return;
+    }
+    setPendingCodes((rows) => [
+      ...rows,
+      { code, max_redemptions: codeLimit ? Number(codeLimit) : null, is_public: codeIsPublic },
+    ]);
+    setNewCode("");
+    setCodeLimit("");
+    setCodeIsPublic(true);
+    setCodeErrors({});
+  }
+
+  function removeQueuedCode(index: number) {
+    setPendingCodes((rows) => rows.filter((_, position) => position !== index));
+    setCodeErrors({});
   }
 
   const saveMutation = useMutation({
@@ -163,6 +222,9 @@ export default function PromotionForm({ open, promotion, products, onClose, onSa
         terms_text: form.terms_text.trim(),
         cta_label: form.cta_label.trim() || "Claim this offer",
         validation_criteria: form.validation_criteria,
+        // Written in the same transaction as the offer, so a code-required campaign
+        // can be launched from this dialog instead of needing a second round trip.
+        new_codes: pendingCodes,
       };
       return promotion ? updatePromotion(promotion.id, payload) : createPromotion(payload);
     },
@@ -172,23 +234,17 @@ export default function PromotionForm({ open, promotion, products, onClose, onSa
       onSaved();
       onClose();
     },
-    onError: (error) => toast.error(apiErrorMessage(error)),
-  });
-
-  const addCodeMutation = useMutation({
-    mutationFn: () => createPromotionCode(promotion!.id, {
-      code: newCode,
-      is_active: true,
-      max_redemptions: codeLimit ? Number(codeLimit) : null,
-    }),
-    onSuccess: () => {
-      setNewCode("");
-      setCodeLimit("");
-      queryClient.invalidateQueries({ queryKey: ["admin-promotions"] });
-      onSaved();
-      toast.success("Promotion code added.");
+    onError: (error) => {
+      const rows = promotionCodeErrors(error);
+      setCodeErrors(rows);
+      // A rejected batch arrives keyed by row index, which the generic message
+      // cannot render, so point at the list instead of showing a blank error.
+      toast.error(
+        Object.keys(rows).length > 0
+          ? "Some codes were rejected. Fix the highlighted rows and save again."
+          : apiErrorMessage(error),
+      );
     },
-    onError: (error) => toast.error(apiErrorMessage(error)),
   });
 
   const codeMutation = useMutation({
@@ -196,6 +252,18 @@ export default function PromotionForm({ open, promotion, products, onClose, onSa
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin-promotions"] });
       onSaved();
+    },
+    onError: (error) => toast.error(apiErrorMessage(error)),
+  });
+
+  // Visibility is its own call: hiding a code must not deactivate it, and a private
+  // code keeps working for whoever was told it.
+  const codeVisibilityMutation = useMutation({
+    mutationFn: ({ id, isPublic }: { id: number; isPublic: boolean }) => updatePromotionCode(id, { is_public: isPublic }),
+    onSuccess: (code) => {
+      queryClient.invalidateQueries({ queryKey: ["admin-promotions"] });
+      onSaved();
+      toast.success(`${code.code} ${code.is_public ? "is now listed on the offer page." : "is hidden from customers."}`);
     },
     onError: (error) => toast.error(apiErrorMessage(error)),
   });
@@ -217,7 +285,17 @@ export default function PromotionForm({ open, promotion, products, onClose, onSa
           <DialogTitle>{promotion ? "Edit promotion" : "Create promotion"}</DialogTitle>
           <DialogDescription>Configure the benefit, eligibility, limits, and Facebook landing-page content.</DialogDescription>
         </DialogHeader>
-        <form onSubmit={(event) => { event.preventDefault(); saveMutation.mutate(); }} className="space-y-6">
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (needsACode) {
+              toast.error("Add a code before activating an offer that requires one.");
+              return;
+            }
+            saveMutation.mutate();
+          }}
+          className="space-y-6"
+        >
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2 sm:col-span-2"><Label htmlFor="promotion-name">Name</Label><Input id="promotion-name" value={form.name} onChange={(event) => field("name", event.target.value)} required /></div>
             <div className="space-y-2 sm:col-span-2"><Label htmlFor="promotion-description">Internal description</Label><Textarea id="promotion-description" value={form.description} onChange={(event) => field("description", event.target.value)} rows={2} /></div>
@@ -236,7 +314,7 @@ export default function PromotionForm({ open, promotion, products, onClose, onSa
             <div className="space-y-2"><Label htmlFor="budget">Discount budget (₱)</Label><Input id="budget" type="number" min={0} step="0.01" value={form.budget_amount} onChange={(event) => field("budget_amount", event.target.value)} placeholder="No cap" /></div>
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
-            <label className="flex items-center gap-2 text-sm"><Checkbox checked={form.requires_code} onCheckedChange={(value) => field("requires_code", value === true)} /> Requires a code</label>
+            <label className="flex items-center gap-2 text-sm"><Checkbox checked={form.requires_code} onCheckedChange={(value) => { const on = value === true; field("requires_code", on); if (on && !newCode) setNewCode(suggested); }} /> Requires a code</label>
             <label className="flex items-center gap-2 text-sm"><Checkbox checked={form.requires_email_verified} onCheckedChange={(value) => field("requires_email_verified", value === true)} /> Requires verified email</label>
             <label className="flex items-center gap-2 text-sm"><Checkbox checked={form.is_featured} onCheckedChange={(value) => field("is_featured", value === true)} /> Feature on homepage</label>
           </div>
@@ -256,13 +334,15 @@ export default function PromotionForm({ open, promotion, products, onClose, onSa
               idPrefix="promotion-criteria"
             />
           </div>
-          {promotion && (
-            <div className="space-y-3 border-t pt-5">
-              <div><h3 className="font-semibold">Promotion codes</h3><p className="text-xs text-muted-foreground">Create at least one active code before activating a code-required offer.</p></div>
-              <div className="flex flex-wrap gap-2"><Input aria-label="New promotion code" value={newCode} onChange={(event) => setNewCode(event.target.value.toUpperCase().replace(/\s/g, ""))} placeholder="NEWCODE" className="max-w-40" /><Input aria-label="Code redemption limit" type="number" min={1} value={codeLimit} onChange={(event) => setCodeLimit(event.target.value)} placeholder="Limit" className="max-w-28" /><Button type="button" variant="outline" onClick={() => addCodeMutation.mutate()} disabled={!newCode || addCodeMutation.isPending}><Plus className="mr-1 h-4 w-4" aria-hidden="true" /> Add code</Button></div>
-              {promotion.codes.length === 0 ? <p className="text-sm text-muted-foreground">No codes yet.</p> : <ul className="divide-y rounded-md border">{promotion.codes.map((code) => <li key={code.id} className="flex items-center justify-between gap-3 p-3 text-sm"><div><p className="font-mono font-semibold">{code.code}</p><p className="text-xs text-muted-foreground">{code.redemption_count}{code.max_redemptions ? ` / ${code.max_redemptions}` : ""} redeemed</p></div><div className="flex gap-2"><Button type="button" size="sm" variant="outline" onClick={() => codeMutation.mutate({ id: code.id, isActive: !code.is_active })}>{code.is_active ? "Disable" : "Enable"}</Button><Button type="button" size="sm" variant="ghost" onClick={() => deleteCodeMutation.mutate(code.id)} aria-label={`Delete ${code.code}`}><Trash2 className="h-4 w-4" aria-hidden="true" /></Button></div></li>)}</ul>}
-            </div>
-          )}
+          <div className="space-y-3 border-t pt-5">
+            <div><h3 className="font-semibold">Promotion codes</h3><p className="text-xs text-muted-foreground">{form.requires_code ? "Customers have to type one of these to get the discount. Queue them here — they are created with the offer when you save." : "Optional. A code hands this offer to a chosen group instead of everyone. Queued codes are created when you save."}</p></div>
+            <div className="flex flex-wrap items-center gap-2"><Input aria-label="New promotion code" value={newCode} onChange={(event) => { setNewCode(normalizeCode(event.target.value)); setCodeErrors({}); }} placeholder={suggested} maxLength={32} className="max-w-44 font-mono" /><Button type="button" size="sm" variant="outline" onClick={() => setNewCode(suggested)} disabled={!form.name.trim() || newCode === suggested}>Use suggestion</Button><Input aria-label="Code redemption limit" type="number" min={1} value={codeLimit} onChange={(event) => setCodeLimit(event.target.value)} placeholder="Limit" className="max-w-28" /><Label className="flex items-center gap-2 text-sm font-normal"><Checkbox id="new-code-is-public" checked={codeIsPublic} onCheckedChange={(value) => setCodeIsPublic(value === true)} /> Show to customers</Label><Button type="button" variant="outline" onClick={queueCode} disabled={!newCode.trim()}><Plus className="mr-1 h-4 w-4" aria-hidden="true" /> Add code</Button></div>
+            <p className="text-xs text-muted-foreground">Leave <span className="font-medium">Show to customers</span> ticked to print the code on the offer page and apply it automatically at checkout. Untick it for codes you hand out privately — they keep working, but visitors are never shown them.</p>
+            {needsACode && <Alert variant="warning"><AlertDescription>This offer is active and needs a code. Add one above, or set the status back to draft.</AlertDescription></Alert>}
+            {pendingCodes.length > 0 && <ul aria-label="Codes to create" className="divide-y rounded-md border">{pendingCodes.map((row, index) => <li key={row.code} className="flex items-center justify-between gap-3 p-3 text-sm"><div><p className="font-mono font-semibold">{row.code}</p><p className="text-xs text-muted-foreground">{row.max_redemptions ? `Up to ${row.max_redemptions} redemptions · ` : ""}{row.is_public ? "Shown to customers" : "Private code"} · created on save</p>{codeErrors[index] && <p role="alert" className="text-xs font-medium text-destructive">{codeErrors[index]}</p>}</div><Button type="button" size="sm" variant="ghost" onClick={() => removeQueuedCode(index)} aria-label={`Remove ${row.code}`}><X className="h-4 w-4" aria-hidden="true" /></Button></li>)}</ul>}
+            {promotion && promotion.codes.length > 0 && <ul className="divide-y rounded-md border">{promotion.codes.map((code) => <li key={code.id} className="flex items-center justify-between gap-3 p-3 text-sm"><div><p className="font-mono font-semibold">{code.code}</p><p className="text-xs text-muted-foreground">{code.redemption_count}{code.max_redemptions ? ` / ${code.max_redemptions}` : ""} redeemed{code.is_active ? (code.is_public ? " · shown to customers" : " · private code") : " · disabled"}</p></div><div className="flex gap-2"><Button type="button" size="sm" variant="outline" onClick={() => codeMutation.mutate({ id: code.id, isActive: !code.is_active })}>{code.is_active ? "Disable" : "Enable"}</Button>{code.is_active && <Button type="button" size="sm" variant="outline" onClick={() => codeVisibilityMutation.mutate({ id: code.id, isPublic: !code.is_public })}>{code.is_public ? "Make private" : "Make public"}</Button>}<Button type="button" size="sm" variant="ghost" onClick={() => deleteCodeMutation.mutate(code.id)} aria-label={`Delete ${code.code}`}><Trash2 className="h-4 w-4" aria-hidden="true" /></Button></div></li>)}</ul>}
+            {(promotion?.codes.length ?? 0) + pendingCodes.length === 0 && <p className="text-sm text-muted-foreground">No codes yet.</p>}
+          </div>
           {promotion && promotion.budget_amount !== null && <Alert><AlertDescription>Budget used: {formatPeso(promotion.budget_used / 100)} of {formatPeso(promotion.budget_amount / 100)}</AlertDescription></Alert>}
           <DialogFooter><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" disabled={saveMutation.isPending}>{saveMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}{promotion ? "Save changes" : "Create promotion"}</Button></DialogFooter>
         </form>

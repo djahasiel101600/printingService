@@ -1,0 +1,1 @@
+Django + Django REST Framework on Python, with a Vite/Tailwind/TypeScript frontend; Dockerized via `docker-compose.yml`; OpenAPI contract defined in `openapi.spec`.

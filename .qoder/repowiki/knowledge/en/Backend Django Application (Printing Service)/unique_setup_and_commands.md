@@ -1,0 +1,1 @@
+Run via `manage.py` inside the backend directory; environment variables are loaded from `.env` (see `.env.example`); services are orchestrated with `docker-compose.yml` / `docker-compose.dev.yml` and entrypoint `backend/entrypoint.sh`.

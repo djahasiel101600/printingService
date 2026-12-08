@@ -37,12 +37,12 @@
     {% if promotion.benefit_type == "free_product" %}<br>Get {{ promotion.free_quantity }} free when you qualify.{% endif %}
   </div>
   {% endif %}
-  {% if display_code %}<p>Use code <span class="code">{{ display_code.code }}</span> at checkout.</p>{% endif %}
+  {% if display_code %}<p>Use code <span class="code">{{ display_code.code }}</span> at checkout{% if promotion.is_live %} &mdash; the button below applies it for you{% endif %}.</p>{% endif %}
   {% if promotion.is_live %}
     {% if product %}
-      <a class="cta" href="{{ frontend_url }}/order?mode=catalogue&amp;product={{ product.pk }}&amp;promotion={{ promotion.slug }}">{{ promotion.cta_label }}</a>
+      <a class="cta" href="{{ frontend_url }}/order?mode=catalogue&amp;product={{ product.pk }}&amp;promotion={{ promotion.slug }}{% if display_code %}&amp;code={{ display_code.code }}{% endif %}">{{ promotion.cta_label }}</a>
     {% else %}
-      <a class="cta" href="{{ frontend_url }}/order?promotion={{ promotion.slug }}">{{ promotion.cta_label }}</a>
+      <a class="cta" href="{{ frontend_url }}/order?promotion={{ promotion.slug }}{% if display_code %}&amp;code={{ display_code.code }}{% endif %}">{{ promotion.cta_label }}</a>
     {% endif %}
   {% else %}
     <p><strong>This offer has ended or is paused.</strong> Browse the catalogue for current products and prices.</p>

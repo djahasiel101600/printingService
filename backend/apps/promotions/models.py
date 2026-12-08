@@ -197,6 +197,14 @@ class PromotionCode(models.Model):
     promotion = models.ForeignKey(Promotion, on_delete=models.CASCADE, related_name="codes")
     code = models.CharField(max_length=32, unique=True)
     is_active = models.BooleanField(default=True)
+    is_public = models.BooleanField(
+        default=True,
+        help_text=(
+            "Shown on the offer landing page and carried into checkout so the customer can "
+            "redeem it without being told. Untick for codes handed out privately: they stay "
+            "redeemable but are never listed for visitors."
+        ),
+    )
     max_redemptions = models.PositiveIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

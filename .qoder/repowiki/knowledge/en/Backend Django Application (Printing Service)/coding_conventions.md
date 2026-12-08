@@ -1,0 +1,3 @@
+- Each Django app declares its own `urls.py` and registers routes with explicit `name=` values consumed by templates and tests.
+- URL capture names must exactly match the keyword argument names of the view handler they resolve to; mismatches are caught by the `UrlKwargContractTests` in `apps/common/test_url_contract.py` rather than surfacing as generic 500 errors.
+- Cross-cutting behavior (validation criteria, encryption, media, pagination, throttling, observability) is centralized in `apps/common` and imported by feature apps instead of being duplicated.

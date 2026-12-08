@@ -1,1 +1,0 @@
-Django-based backend for a printing service, exposing catalogue, promotions, orders, payments, pricing, printing, accounts, notifications and activity-log APIs via DRF with a shared validation-criteria engine.

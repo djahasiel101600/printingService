@@ -470,6 +470,12 @@ export interface Promotion {
   validation_criteria: ValidationCriterion[];
   is_live: boolean;
   remaining?: number | null;
+  /**
+   * Codes the admin chose to publish for this offer. Present on the public
+   * endpoints; a code-required offer with an empty list means every code for it
+   * is private and has to reach the customer some other way.
+   */
+  public_codes?: string[];
 }
 
 export interface PromotionCode {
@@ -477,6 +483,8 @@ export interface PromotionCode {
   promotion: number;
   code: string;
   is_active: boolean;
+  /** Listed on the offer page and applied automatically at checkout when true. */
+  is_public: boolean;
   max_redemptions: number | null;
   redemption_count: number;
   created_at: string;
