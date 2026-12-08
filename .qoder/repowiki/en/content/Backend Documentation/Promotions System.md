@@ -14,6 +14,7 @@
 - [0003_promotion_validation_criteria.py](file://backend/apps/promotions/migrations/0003_promotion_validation_criteria.py)
 - [0004_promotion_buy1take1.py](file://backend/apps/promotions/migrations/0004_promotion_buy1take1.py)
 - [0005_alter_promotion_b1t1_quantity_threshold.py](file://backend/apps/promotions/migrations/0005_alter_promotion_b1t1_quantity_threshold.py)
+- [0006_promotionredemption_free_units_and_more.py](file://backend/apps/promotions/migrations/0006_promotionredemption_free_units_and_more.py)
 - [tests.py](file://backend/apps/promotions/tests.py)
 - [types.ts](file://frontend/src/lib/types.ts)
 - [promotions.ts](file://frontend/src/lib/promotions.ts)
@@ -23,11 +24,12 @@
 
 ## Update Summary
 **Changes Made**
-- Updated Buy 1 Take 1 documentation to reflect the new block-based quantity calculation and delivered quantity resolution.
-- Added coverage of the `b1t1_free_units` method for improved free units calculation.
-- Documented the new migration clarifying the `b1t1_quantity_threshold` field semantics.
-- Enhanced test coverage documentation for comprehensive Buy 1 Take 1 scenarios.
-- Updated diagrams to reflect the enhanced block-based quantity handling.
+- Enhanced Buy 1 Take 1 functionality with comprehensive free units calculation methods including `b1t1_earned_free_units()`, `b1t1_delivered_quantity()`, and `b1t1_free_units()`.
+- Added new `free_units` field to PromotionRedemption model for tracking gifted pieces per claim.
+- Updated migration `0006_promotionredemption_free_units_and_more.py` to include free units tracking and enhanced per_customer_limit help text.
+- Enhanced block-based quantity calculation system with sophisticated threshold handling.
+- Improved redemption tracking with detailed free units accounting across customer budgets.
+- Expanded test coverage for all Buy 1 Take 1 scenarios including edge cases and pricing integration.
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -43,7 +45,7 @@
 ## Introduction
 The Promotions System enables the printing service to create, publish, and apply limited-time offers to orders. It supports percentage discounts, fixed amount discounts, free catalogue products, and a Buy 1 Take 1 benefit that can increase the number of printed pieces while keeping the customer's paid quantity unchanged. The system enforces scheduling, codes, per-customer limits, global redemption caps, budget caps, minimum spend or quantity rules, email verification requirements, and product eligibility. It also records promotion events for analytics and preserves historical snapshots so quotes remain accurate after promotions change.
 
-**Updated** Enhanced Buy 1 Take 1 functionality now uses block-based quantity calculation with improved delivered quantity resolution and more precise free units computation methods.
+**Updated** Enhanced Buy 1 Take 1 functionality now uses sophisticated block-based quantity calculation with improved delivered quantity resolution, precise free units computation methods, and comprehensive redemption tracking through the new `free_units` field that tracks gifted pieces per claim.
 
 ## Project Structure
 The backend is a Django application under `backend/apps/promotions`. It exposes REST endpoints through DRF views, serializes data with DRF serializers, persists state in models, and implements business logic in services. A small set of web views renders a crawler-friendly landing page. Migrations evolve the schema over time. The frontend consumes public and admin endpoints from React pages and shared library helpers.
@@ -88,12 +90,12 @@ AdminUI --> Models
 - [urls.py:1-26](file://backend/apps/promotions/urls.py#L1-L26)
 - [views.py:1-236](file://backend/apps/promotions/views.py#L1-L236)
 - [serializers.py:1-149](file://backend/apps/promotions/serializers.py#L1-L149)
-- [services.py:1-566](file://backend/apps/promotions/services.py#L1-L566)
-- [models.py:1-287](file://backend/apps/promotions/models.py#L1-L287)
+- [services.py:1-726](file://backend/apps/promotions/services.py#L1-L726)
+- [models.py:1-311](file://backend/apps/promotions/models.py#L1-L311)
 - [web_views.py:1-28](file://backend/apps/promotions/web_views.py#L1-L28)
 - [admin.py:1-55](file://backend/apps/promotions/admin.py#L1-L55)
-- [types.ts:432-481](file://frontend/src/lib/types.ts#L432-L481)
-- [promotions.ts:49-89](file://frontend/src/lib/promotions.ts#L49-L89)
+- [types.ts:432-631](file://frontend/src/lib/types.ts#L432-L631)
+- [promotions.ts:49-127](file://frontend/src/lib/promotions.ts#L49-L127)
 - [HomePage.tsx:150-171](file://frontend/src/pages/HomePage.tsx#L150-L171)
 - [AdminPromotionsPage.tsx:91-118](file://frontend/src/pages/AdminPromotionsPage.tsx#L91-L118)
 
@@ -101,30 +103,30 @@ AdminUI --> Models
 - [urls.py:1-26](file://backend/apps/promotions/urls.py#L1-L26)
 - [views.py:1-236](file://backend/apps/promotions/views.py#L1-L236)
 - [serializers.py:1-149](file://backend/apps/promotions/serializers.py#L1-L149)
-- [services.py:1-566](file://backend/apps/promotions/services.py#L1-L566)
-- [models.py:1-287](file://backend/apps/promotions/models.py#L1-L287)
+- [services.py:1-726](file://backend/apps/promotions/services.py#L1-L726)
+- [models.py:1-311](file://backend/apps/promotions/models.py#L1-L311)
 - [web_views.py:1-28](file://backend/apps/promotions/web_views.py#L1-L28)
 - [admin.py:1-55](file://backend/apps/promotions/admin.py#L1-L55)
-- [types.ts:432-481](file://frontend/src/lib/types.ts#L432-L481)
-- [promotions.ts:49-89](file://frontend/src/lib/promotions.ts#L49-L89)
+- [types.ts:432-631](file://frontend/src/lib/types.ts#L432-L631)
+- [promotions.ts:49-127](file://frontend/src/lib/promotions.ts#L49-L127)
 - [HomePage.tsx:150-171](file://frontend/src/pages/HomePage.tsx#L150-L171)
 - [AdminPromotionsPage.tsx:91-118](file://frontend/src/pages/AdminPromotionsPage.tsx#L91-L118)
 
 ## Core Components
 - Promotion model: Defines offer metadata, benefit type, thresholds, scheduling, limits, budgets, code requirement, email verification, featured flag, landing content, and validation criteria.
 - PromotionCode: Optional per-offer codes with activity flags and per-code redemption caps.
-- PromotionRedemption: Tracks reserved, redeemed, and released states per order, including discount and budget hold accounting.
+- PromotionRedemption: Tracks reserved, redeemed, and released states per order, including discount and budget hold accounting plus the new `free_units` field for tracking gifted pieces.
 - OrderPromotion: Immutable snapshot attached to an order preserving applied benefit details and discount amount.
 - PromotionEvent: Analytics log for views, signups, orders, reservations, redemptions, releases, and rejections with UTM fields.
-- Services: Pure evaluation and reservation logic, B1T1 delivered quantity computation, quote line generation, and event recording.
-- Views: Public listing and detail, event recording, admin CRUD for promotions and codes, criteria endpoint, and redemption listing.
-- Serializers: Input/output contracts for admin and public APIs, including computed live status, counts, and remaining budget.
+- Services: Pure evaluation and reservation logic, B1T1 delivered quantity computation, quote line generation, event recording, and comprehensive free units tracking.
+- Views: Public listing and detail, event recording, admin CRUD for promotions and codes, criteria endpoint, and redemption listing with free units visibility.
+- Serializers: Input/output contracts for admin and public APIs, including computed live status, counts, remaining budget, and free units exposure.
 - Web view: Renders a landing page with promotion context and optional display code.
 - Admin UI: Django admin configuration for quick inspection and filtering.
 
 **Section sources**
-- [models.py:11-287](file://backend/apps/promotions/models.py#L11-L287)
-- [services.py:14-566](file://backend/apps/promotions/services.py#L14-L566)
+- [models.py:11-311](file://backend/apps/promotions/models.py#L11-L311)
+- [services.py:14-726](file://backend/apps/promotions/services.py#L14-L726)
 - [views.py:24-236](file://backend/apps/promotions/views.py#L24-L236)
 - [serializers.py:10-149](file://backend/apps/promotions/serializers.py#L10-L149)
 - [web_views.py:8-28](file://backend/apps/promotions/web_views.py#L8-L28)
@@ -165,7 +167,7 @@ API->>Service : "reserve_order_promotion(order, gross_subtotal)"
 Service->>DB : "SELECT FOR UPDATE on order and promotion"
 Service->>Service : "_evaluate_locked(...)"
 Service->>DB : "Create PromotionRedemption + OrderPromotion"
-DB-->>Service : "Persisted"
+DB-->>Service : "Persisted with free_units"
 Service-->>API : "Redemption"
 API-->>Client : "Applied discount and lines"
 ```
@@ -174,16 +176,16 @@ API-->>Client : "Applied discount and lines"
 - [views.py:72-112](file://backend/apps/promotions/views.py#L72-L112)
 - [views.py:115-183](file://backend/apps/promotions/views.py#L115-L183)
 - [views.py:186-218](file://backend/apps/promotions/views.py#L186-L218)
-- [services.py:385-440](file://backend/apps/promotions/services.py#L385-L440)
-- [services.py:49-60](file://backend/apps/promotions/services.py#L49-L60)
+- [services.py:542-600](file://backend/apps/promotions/services.py#L542-L600)
+- [services.py:48-60](file://backend/apps/promotions/services.py#L48-L60)
 
 ## Detailed Component Analysis
 
 ### Data Model
-The promotion domain centers around five entities:
+The promotion domain centers around five entities with enhanced free units tracking:
 - Promotion: Offer definition with benefit type, value, thresholds, eligibility, scheduling, limits, budget, code requirement, email verification, featured flag, landing text, and validation criteria.
 - PromotionCode: Optional activation key tied to a promotion with activity and per-code cap.
-- PromotionRedemption: Per-order reservation lifecycle with discount and budget hold tracking.
+- PromotionRedemption: Per-order reservation lifecycle with discount and budget hold tracking plus the new `free_units` field that tracks gifted pieces per claim.
 - OrderPromotion: Snapshot of applied promotion on an order, ensuring one promotion per order.
 - PromotionEvent: Event log with UTM parameters and optional user/order references.
 
@@ -239,6 +241,7 @@ class PromotionRedemption {
 +string customer_email
 +string status
 +int discount_amount
++int free_units
 +int reserved_budget_amount
 +datetime reserved_at
 +datetime redeemed_at
@@ -277,13 +280,13 @@ PromotionRedemption "1" o-- "1" Order : "one-to-one"
 ```
 
 **Diagram sources**
-- [models.py:11-287](file://backend/apps/promotions/models.py#L11-L287)
+- [models.py:11-311](file://backend/apps/promotions/models.py#L11-L311)
 
 **Section sources**
-- [models.py:11-287](file://backend/apps/promotions/models.py#L11-L287)
+- [models.py:11-311](file://backend/apps/promotions/models.py#L11-L311)
 
 ### Business Logic and Evaluation
-Services implement promotion evaluation, code resolution, eligibility checks, budget holds, and B1T1 delivered quantity computation. Key behaviors include:
+Services implement promotion evaluation, code resolution, eligibility checks, budget holds, and B1T1 delivered quantity computation with comprehensive free units tracking. Key behaviors include:
 - Code normalization and association with promotion.
 - Live status enforcement and scheduling constraints.
 - Product/category eligibility and free-product matching.
@@ -292,6 +295,7 @@ Services implement promotion evaluation, code resolution, eligibility checks, bu
 - Budget exhaustion checks using reserved budget aggregation.
 - Snapshot creation for historical accuracy.
 - Reservation lifecycle with atomic transactions and row-level locking.
+- **Enhanced** Free units calculation and tracking throughout the entire promotion lifecycle.
 
 ```mermaid
 flowchart TD
@@ -323,15 +327,15 @@ ReturnEval --> End
 
 **Diagram sources**
 - [services.py:68-96](file://backend/apps/promotions/services.py#L68-L96)
-- [services.py:173-284](file://backend/apps/promotions/services.py#L173-L284)
+- [services.py:275-426](file://backend/apps/promotions/services.py#L275-L426)
 
 **Section sources**
-- [services.py:14-566](file://backend/apps/promotions/services.py#L14-L566)
+- [services.py:14-726](file://backend/apps/promotions/services.py#L14-L726)
 
 ### Buy 1 Take 1 Quantity Handling
 B1T1 increases the number of printed pieces while preserving the customer's paid quantity. The service computes delivered quantity, validates the grown basket before applying it, and returns a distinct quote line label showing how many free units are included.
 
-**Updated** Enhanced with block-based quantity calculation where customers earn free units in complete blocks of the threshold value. The system now provides three core methods: `b1t1_earned_free_units()` calculates bonus pieces based on purchased quantity, `b1t1_delivered_quantity()` determines total production quantity, and `b1t1_free_units()` computes free units within a delivered basket.
+**Updated** Enhanced with sophisticated block-based quantity calculation where customers earn free units in complete blocks of the threshold value. The system now provides three core methods: `b1t1_earned_free_units()` calculates bonus pieces based on purchased quantity, `b1t1_delivered_quantity()` determines total production quantity, and `b1t1_free_units()` computes free units within a delivered basket.
 
 ```mermaid
 flowchart TD
@@ -353,40 +357,41 @@ EvalOk --> |Yes| ReturnDelivered["Return delivered quantity"]
 ```
 
 **Diagram sources**
-- [services.py:313-366](file://backend/apps/promotions/services.py#L313-L366)
+- [services.py:456-524](file://backend/apps/promotions/services.py#L456-L524)
 
 **Section sources**
-- [services.py:313-366](file://backend/apps/promotions/services.py#L313-L366)
+- [services.py:456-524](file://backend/apps/promotions/services.py#L456-L524)
 
 ### Block-Based Quantity Calculation
-The enhanced Buy 1 Take 1 system now uses sophisticated block-based calculations to determine free units and delivered quantities.
+The enhanced Buy 1 Take 1 system now uses sophisticated block-based calculations to determine free units and delivered quantities with precise control over promotional quantities.
 
 **Updated** New block-based calculation methods provide precise control over promotional quantities:
 
 - **Block Calculation**: Free units are awarded only for complete blocks of purchased items. For example, a "Buy 2 Take 2" promotion gives no free items for single purchases but awards 2 free items for every 2 purchased.
 - **Delivered Quantity Resolution**: The system calculates total production quantity by adding earned free units to purchased quantity, respecting product maximum limits.
 - **Free Units Computation**: The `b1t1_free_units()` method determines how many free units exist within a delivered basket, always returning exactly half of complete blocks.
+- **Bonus Units Calculation**: The `b1t1_bonus_units()` method applies allowance and max_quantity constraints to calculate actual gifted pieces.
 
 ```mermaid
 flowchart TD
 Start(["Block Calculation"]) --> GetThreshold["Get b1t1_quantity_threshold"]
 GetThreshold --> CalculateBlocks["Calculate complete blocks: floor(purchased / threshold)"]
 CalculateBlocks --> EarnedUnits["Earned units = blocks × threshold"]
-EarnedUnits --> DeliveredCalc["Delivered = purchased + earned"]
-DeliveredCalc --> ApplyMax["Apply product max_quantity constraint"]
-ApplyMax --> FinalResult["Final delivered quantity"]
+EarnedUnits --> ApplyConstraints["Apply allowance and max_quantity constraints"]
+ApplyConstraints --> DeliveredCalc["Delivered = purchased + bonus"]
+DeliveredCalc --> FinalResult["Final delivered quantity"]
 ```
 
 **Diagram sources**
-- [models.py:114-155](file://backend/apps/promotions/models.py#L114-L155)
-- [services.py:313-366](file://backend/apps/promotions/services.py#L313-L366)
+- [models.py:121-175](file://backend/apps/promotions/models.py#L121-L175)
+- [services.py:456-524](file://backend/apps/promotions/services.py#L456-L524)
 
 **Section sources**
-- [models.py:114-155](file://backend/apps/promotions/models.py#L114-L155)
-- [services.py:313-366](file://backend/apps/promotions/services.py#L313-L366)
+- [models.py:121-175](file://backend/apps/promotions/models.py#L121-L175)
+- [services.py:456-524](file://backend/apps/promotions/services.py#L456-L524)
 
 ### Migration and Field Clarification
-A new migration enhances the Buy 1 Take 1 functionality with clearer field semantics and improved validation.
+New migrations enhance the Buy 1 Take 1 functionality with clearer field semantics and improved validation.
 
 **Updated** Migration `0005_alter_promotion_b1t1_quantity_threshold` clarifies the `b1t1_quantity_threshold` field behavior:
 
@@ -394,11 +399,20 @@ A new migration enhances the Buy 1 Take 1 functionality with clearer field seman
 - **Validation Constraints**: Maintains positive integer validation with default value of 1.
 - **Semantic Clarity**: Explicitly documents that this field controls how many pieces customers must buy to earn the same number free.
 
+**Updated** Migration `0006_promotionredemption_free_units_and_more.py` adds critical tracking capabilities:
+
+- **New free_units Field**: Adds `PositiveIntegerField` to track gifted pieces per redemption claim.
+- **Enhanced per_customer_limit Help Text**: Clarifies that for Buy 1 Take 1, the limit also caps the free pieces themselves, so a limit of 2 gives away at most 2 pieces regardless of purchase volume.
+- **Comprehensive Tracking**: Enables detailed reporting of free units distributed across customer budgets and orders.
+
 **Section sources**
 - [0005_alter_promotion_b1t1_quantity_threshold.py:1-19](file://backend/apps/promotions/migrations/0005_alter_promotion_b1t1_quantity_threshold.py#L1-L19)
+- [0006_promotionredemption_free_units_and_more.py:1-24](file://backend/apps/promotions/migrations/0006_promotionredemption_free_units_and_more.py#L1-L24)
 
 ### Reservation and Redemption Lifecycle
-Reservation is atomic and idempotent. It resolves the promotion and code under lock, evaluates eligibility and budget, creates or updates a redemption record, writes an order promotion snapshot, and records a reserved event. Finalization reuses reservation and releases on failure. Marking redeemed transitions reserved to redeemed and records the event. Releasing transitions reserved to released and records the reason.
+Reservation is atomic and idempotent. It resolves the promotion and code under lock, evaluates eligibility and budget, creates or updates a redemption record with free units tracking, writes an order promotion snapshot, and records a reserved event. Finalization reuses reservation and releases on failure. Marking redeemed transitions reserved to redeemed and records the event. Releasing transitions reserved to released and records the reason.
+
+**Updated** Enhanced with comprehensive free units tracking throughout the reservation lifecycle, ensuring accurate accounting of gifted pieces across customer budgets.
 
 ```mermaid
 sequenceDiagram
@@ -411,24 +425,24 @@ Service->>DB : "SELECT FOR UPDATE on order"
 Service->>DB : "SELECT FOR UPDATE on promotion"
 Service->>Service : "_evaluate_locked(...)"
 alt No existing redemption
-Service->>DB : "Create PromotionRedemption (reserved)"
+Service->>DB : "Create PromotionRedemption (reserved) with free_units"
 Service->>Events : "record_event(RESERVED)"
 else Existing redemption
-Service->>DB : "Update discount/budget_hold"
+Service->>DB : "Update discount/budget_hold/free_units"
 end
 Service->>DB : "Write OrderPromotion snapshot"
-Service-->>Caller : "Redemption"
+Service-->>Caller : "Redemption with free units"
 ```
 
 **Diagram sources**
-- [services.py:385-440](file://backend/apps/promotions/services.py#L385-L440)
-- [services.py:450-489](file://backend/apps/promotions/services.py#L450-L489)
+- [services.py:542-600](file://backend/apps/promotions/services.py#L542-L600)
+- [services.py:610-650](file://backend/apps/promotions/services.py#L610-L650)
 
 **Section sources**
-- [services.py:385-489](file://backend/apps/promotions/services.py#L385-L489)
+- [services.py:542-650](file://backend/apps/promotions/services.py#L542-L650)
 
 ### API Surface
-Public endpoints expose active promotions, individual promotion details, and landing-page view events. Admin endpoints manage promotions, codes, criteria, and redemptions. All admin mutations are protected by authentication and shop-admin permission.
+Public endpoints expose active promotions, individual promotion details, and landing-page view events. Admin endpoints manage promotions, codes, criteria, and redemptions with free units visibility. All admin mutations are protected by authentication and shop-admin permission.
 
 | Endpoint | Method | Purpose | Access |
 |---|---|---|---|
@@ -440,14 +454,14 @@ Public endpoints expose active promotions, individual promotion details, and lan
 | `/admin/promotions/{id}/criteria/` | GET, PUT | Read/write validation criteria | Shop admin |
 | `/admin/promotions/{id}/codes/` | GET, POST | List and create codes | Shop admin |
 | `/admin/promotions/codes/{id}/` | PATCH, DELETE | Update or delete code | Shop admin |
-| `/admin/promotions/redemptions/` | GET | List redemptions with filters | Shop admin |
+| `/admin/promotions/redemptions/` | GET | List redemptions with filters and free units | Shop admin |
 
 **Section sources**
 - [views.py:72-236](file://backend/apps/promotions/views.py#L72-L236)
 - [urls.py:15-25](file://backend/apps/promotions/urls.py#L15-L25)
 
 ### Frontend Integration
-The frontend fetches active promotions for the homepage hero, displays promotion cards in the admin, and provides helper functions for creating, updating, and deleting promotions and codes. TypeScript types mirror backend structures, including benefit kinds and B1T1 threshold.
+The frontend fetches active promotions for the homepage hero, displays promotion cards in the admin, and provides helper functions for creating, updating, and deleting promotions and codes. TypeScript types mirror backend structures, including benefit kinds, B1T1 threshold, and the new free_units field for redemption tracking.
 
 ```mermaid
 graph LR
@@ -462,14 +476,14 @@ AdminAPI --> Types
 ```
 
 **Diagram sources**
-- [promotions.ts:49-89](file://frontend/src/lib/promotions.ts#L49-L89)
-- [types.ts:432-481](file://frontend/src/lib/types.ts#L432-L481)
+- [promotions.ts:49-127](file://frontend/src/lib/promotions.ts#L49-L127)
+- [types.ts:432-631](file://frontend/src/lib/types.ts#L432-L631)
 - [HomePage.tsx:150-171](file://frontend/src/pages/HomePage.tsx#L150-L171)
 - [AdminPromotionsPage.tsx:91-118](file://frontend/src/pages/AdminPromotionsPage.tsx#L91-L118)
 
 **Section sources**
-- [promotions.ts:49-89](file://frontend/src/lib/promotions.ts#L49-L89)
-- [types.ts:432-481](file://frontend/src/lib/types.ts#L432-L481)
+- [promotions.ts:49-127](file://frontend/src/lib/promotions.ts#L49-L127)
+- [types.ts:432-631](file://frontend/src/lib/types.ts#L432-L631)
 - [HomePage.tsx:150-171](file://frontend/src/pages/HomePage.tsx#L150-L171)
 - [AdminPromotionsPage.tsx:91-118](file://frontend/src/pages/AdminPromotionsPage.tsx#L91-L118)
 
@@ -484,9 +498,11 @@ The test suite provides extensive coverage for all Buy 1 Take 1 scenarios, ensur
 - **Pricing Integration**: Confirms that Buy 1 Take 1 promotions integrate correctly with the overall pricing system.
 - **API Contract Testing**: Verifies that public and admin APIs properly handle Buy 1 Take 1 promotions.
 - **Edge Case Handling**: Tests cover boundary conditions like zero quantities, maximum limits, and alternative target products.
+- **Per-Customer Budget Testing**: Validates that free units are tracked correctly across multiple orders and customer budgets.
+- **Redemption Lifecycle Testing**: Ensures free units are properly accounted for during reservation, redemption, and release operations.
 
 **Section sources**
-- [tests.py:609-943](file://backend/apps/promotions/tests.py#L609-L943)
+- [tests.py:611-943](file://backend/apps/promotions/tests.py#L611-L943)
 
 ## Dependency Analysis
 The promotions app depends on:
@@ -522,6 +538,7 @@ Promotions --> PricingPerm["pricing.views.IsShopAdmin"]
 - Batch admin listings with select_related/prefetch_related where appropriate to reduce N+1 queries.
 - Avoid repeated SELECT FOR UPDATE outside reservation paths; reserve only when committing a redemption.
 - **Updated** Block-based quantity calculations are optimized with simple arithmetic operations that scale efficiently with large quantities.
+- **Updated** Free units tracking uses efficient aggregate queries to minimize database load during budget calculations.
 
 ## Troubleshooting Guide
 Common errors and their meanings:
@@ -544,13 +561,14 @@ Resolution tips:
 - Check per-customer and global redemption counters.
 - Review budget usage and reserved amounts.
 - Inspect redemption history for released reasons.
-- **Updated** For Buy 1 Take 1 issues, verify that purchased quantities form complete blocks according to the threshold setting.
+- **Updated** For Buy 1 Take 1 issues, verify that purchased quantities form complete blocks according to the threshold setting and check free_units tracking in redemption records.
+- **Updated** For free units problems, examine the `free_units` field in redemption records and verify per_customer_limit calculations.
 
 **Section sources**
-- [services.py:173-284](file://backend/apps/promotions/services.py#L173-L284)
-- [services.py:385-489](file://backend/apps/promotions/services.py#L385-L489)
+- [services.py:275-426](file://backend/apps/promotions/services.py#L275-L426)
+- [services.py:542-650](file://backend/apps/promotions/services.py#L542-L650)
 
 ## Conclusion
-The Promotions System provides a robust, auditable, and extensible framework for managing promotional offers in the printing service. Its clear separation of concerns, strong validation, atomic reservation semantics, and historical snapshots make it suitable for high-stakes checkout flows. The enhanced Buy 1 Take 1 feature uniquely adjusts production quantities while preserving pricing fairness through sophisticated block-based calculations. With well-defined APIs, admin controls, analytics events, and comprehensive test coverage, operators can launch campaigns confidently and track outcomes accurately.
+The Promotions System provides a robust, auditable, and extensible framework for managing promotional offers in the printing service. Its clear separation of concerns, strong validation, atomic reservation semantics, and historical snapshots make it suitable for high-stakes checkout flows. The enhanced Buy 1 Take 1 feature uniquely adjusts production quantities while preserving pricing fairness through sophisticated block-based calculations and comprehensive free units tracking. With well-defined APIs, admin controls, analytics events, and comprehensive test coverage, operators can launch campaigns confidently and track outcomes accurately.
 
-**Updated** The recent enhancements to the Buy 1 Take 1 system provide more precise control over promotional quantities, improved delivered quantity resolution, and better integration with the overall pricing system, making it easier to create fair and predictable promotional offers.
+**Updated** The recent enhancements to the Buy 1 Take 1 system provide more precise control over promotional quantities, improved delivered quantity resolution, comprehensive free units tracking through the new `free_units` field, and better integration with the overall pricing system. These improvements make it easier to create fair and predictable promotional offers while maintaining accurate accounting of gifted pieces across customer budgets and order lifecycles.

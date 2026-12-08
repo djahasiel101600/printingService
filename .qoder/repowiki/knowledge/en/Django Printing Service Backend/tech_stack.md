@@ -1,0 +1,1 @@
+Django 5.2 + Django REST Framework, Celery 5.4 with Redis broker, Pillow for image dimension checks, pypdf/pypdfium2 for PDF handling, psycopg[binary] for PostgreSQL, gunicorn WSGI server, python-dotenv for config, prometheus-client for metrics.

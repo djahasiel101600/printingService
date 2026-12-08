@@ -10,7 +10,18 @@
 - [models.py](file://backend/apps/accounts/models.py)
 - [serializers.py](file://backend/apps/accounts/serializers.py)
 - [views.py](file://backend/apps/accounts/views.py)
+- [services/__init__.py](file://backend/apps/orders/services/__init__.py)
+- [test_admin_delete.py](file://backend/apps/orders/test_admin_delete.py)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Updated the delete dialog section to document mandatory reason collection and JSON body transmission
+- Added comprehensive error handling for refund_unresolved and print_job_in_flight scenarios
+- Documented override reason support for unresolved refunds
+- Enhanced validation preventing deletion without a reason
+- Updated API client documentation to reflect JSON body DELETE requests
+- Added new troubleshooting guidance for enhanced deletion workflow
 
 ## Table of Contents
 
@@ -31,10 +42,11 @@ This document explains the bulk operations and administrative actions available 
 - **Sync printers**: fetching the latest printer job status from Epson devices.
 - **Complete In-House**: marking a catalogue order complete after shop-prepared printing without creating an Epson print job.
 - **New order creation workflow**: navigating to and preparing a new order from the admin orders list.
+- **Enhanced order deletion**: mandatory reason collection, JSON body data transmission, comprehensive validation, and override reason support.
 - **Mutation hooks**: how `useMutation` drives server changes, optimistic updates, toast notifications, and query cache invalidation.
-- **Error handling**: user-facing messages, retry behavior, and session recovery.
+- **Error handling**: user-facing messages, retry behavior, session recovery, and enhanced deletion error scenarios.
 - **Role-based access control**: shop administrators versus approvers.
-- **Confirmation dialogs**: protection for destructive or irreversible actions.
+- **Confirmation dialogs**: protection for destructive or irreversible actions with enhanced validation.
 - **Optimistic updates**: immediate UI feedback before the server confirms the change.
 
 The goal is to help both technical and non-technical readers understand how these features work together while keeping the documentation grounded in the actual frontend and backend files.
@@ -46,11 +58,12 @@ The relevant implementation spans two main areas:
 | Area | Responsibility | Key Files |
 |---|---|---|
 | Admin orders list | Filters, pagination, sync printers, new order link, and per-order completion controls | [AdminOrdersPage.tsx](file://frontend/src/pages/AdminOrdersPage.tsx) |
-| Admin order detail | Actions, confirmation dialogs, notes, quantity editing, file review, and mutation orchestration | [AdminOrderDetailPage.tsx](file://frontend/src/pages/AdminOrderDetailPage.tsx) |
+| Admin order detail | Actions, confirmation dialogs, notes, quantity editing, file review, mutation orchestration, and enhanced deletion workflow | [AdminOrderDetailPage.tsx](file://frontend/src/pages/AdminOrderDetailPage.tsx) |
 | HTTP client | Axios instance, CSRF handling, token refresh, error normalization, and guest order references | [api.ts](file://frontend/src/lib/api.ts) |
 | File review | Per-file mutations such as replacing layouts and updating orientation | [FileReviewCard.tsx](file://frontend/src/components/FileReviewCard.tsx) |
 | Async boundary | Shared loading, empty, and error presentation with retry support | [AsyncBoundary.tsx](file://frontend/src/components/AsyncBoundary.tsx) |
 | Account roles | Shop administrator role, staff flags, and serialized user capabilities | [models.py](file://backend/apps/accounts/models.py), [serializers.py](file://backend/apps/accounts/serializers.py), [views.py](file://backend/apps/accounts/views.py) |
+| Order deletion service | Soft deletion with financial guards, refund handling, and audit logging | [services/__init__.py](file://backend/apps/orders/services/__init__.py) |
 
 ```mermaid
 graph TB
@@ -62,6 +75,9 @@ ApiClient --> AdminEndpoints["Admin Order and Print Job Endpoints"]
 AdminOrders --> QueryCache["React Query Cache"]
 AdminDetail --> QueryCache
 FileReview --> QueryCache
+AdminDetail --> DeletionService["Order Deletion Service"]
+DeletionService --> RefundHandler["Refund Handler"]
+DeletionService --> AuditLogger["Audit Logger"]
 ```
 
 **Diagram sources**
@@ -69,10 +85,11 @@ FileReview --> QueryCache
 - [AdminOrderDetailPage.tsx:143-234](file://frontend/src/pages/AdminOrderDetailPage.tsx#L143-L234)
 - [FileReviewCard.tsx:66-96](file://frontend/src/components/FileReviewCard.tsx#L66-L96)
 - [api.ts:138-251](file://frontend/src/lib/api.ts#L138-L251)
+- [services/__init__.py:18-90](file://backend/apps/orders/services/__init__.py#L18-L90)
 
 **Section sources**
 - [AdminOrdersPage.tsx:1-795](file://frontend/src/pages/AdminOrdersPage.tsx#L1-L795)
-- [AdminOrderDetailPage.tsx:1-800](file://frontend/src/pages/AdminOrderDetailPage.tsx#L1-L800)
+- [AdminOrderDetailPage.tsx:1-1156](file://frontend/src/pages/AdminOrderDetailPage.tsx#L1-L1156)
 - [api.ts:1-252](file://frontend/src/lib/api.ts#L1-L252)
 
 ## Core Components
@@ -305,7 +322,7 @@ The admin order detail page handles most administrative actions. It includes:
 - Generic action mutation.
 - Catalogue quantity mutation.
 - Internal notes mutation.
-- Delete mutation.
+- Enhanced delete mutation with mandatory reason collection.
 - Confirmation dialog for destructive actions.
 - Role-aware action filtering.
 
@@ -321,36 +338,121 @@ The detail page filters actions based on `user.is_shop_admin`. Approvers can man
 
 Mutations do not use stale optimistic values. Instead, they immediately update the single order query with the returned server data and invalidate the orders list. This keeps the detail view accurate while ensuring the list reflects the latest server state.
 
+#### Enhanced Delete Functionality
+
+**Updated** The delete functionality now includes comprehensive validation and error handling:
+
+- **Mandatory reason collection**: The delete dialog requires a reason field with placeholder text explaining the purpose and audit log implications.
+- **JSON body transmission**: The DELETE request now sends a JSON body containing `reason` and optional `override_reason` fields instead of a simple DELETE request.
+- **Comprehensive validation**: The system prevents deletion without a reason and validates all inputs before sending to the server.
+- **Enhanced error handling**: Special handling for `refund_unresolved` and `print_job_in_flight` scenarios with inline error display.
+- **Override reason support**: When refunds are unresolved, admins can provide an override reason to proceed with deletion.
+
 ```mermaid
 sequenceDiagram
 participant Admin as "Shop Administrator"
 participant Detail as "AdminOrderDetailPage"
-participant ActionMutation as "actionMutation"
+participant DeleteMutation as "deleteMutation"
 participant Api as "API Client"
-participant Backend as "Admin Order Actions Endpoint"
-Admin->>Detail : Click action
-Detail->>Detail : Validate note and context
-Detail->>ActionMutation : mutate({ action, extra })
-ActionMutation->>Api : POST /admin/orders/{id}/actions/{action}/
-Api->>Backend : Request with CSRF and credentials
-Backend-->>Api : Updated order
-Api-->>ActionMutation : Resolved order
-ActionMutation->>Detail : onSuccess
-Detail->>Detail : Show toast
-Detail->>Detail : Set single order cache
+participant Backend as "Admin Order Delete Endpoint"
+participant Service as "Deletion Service"
+Admin->>Detail : Click "Delete order"
+Detail->>Detail : Open delete dialog with reason field
+Admin->>Detail : Enter required reason
+Admin->>Detail : Optionally enter override reason
+Admin->>Detail : Click "Delete forever"
+Detail->>DeleteMutation : mutate()
+DeleteMutation->>Api : DELETE /admin/orders/{id}/ with JSON body
+Api->>Backend : Request with reason and override_reason
+Backend->>Service : soft_delete_order(reason, override_reason)
+Service->>Service : Validate reason exists
+Service->>Service : Check print jobs in flight
+Service->>Service : Process refunds
+Service->>Service : Handle unresolved refunds
+Service-->>Backend : Success or DeletionBlocked
+Backend-->>Api : 204 Success or 409 with code
+Api-->>DeleteMutation : Response
+alt Success
+DeleteMutation->>Detail : onSuccess
+Detail->>Detail : Show success toast
 Detail->>Detail : Invalidate admin-orders cache
+Detail->>Detail : Navigate to /admin
+else Error - refund_unresolved
+DeleteMutation->>Detail : Set deletionBlock state
+Detail->>Detail : Show inline error with override option
+else Error - print_job_in_flight
+DeleteMutation->>Detail : Set deletionBlock state
+Detail->>Detail : Show inline error (no override)
+end
 ```
 
 **Diagram sources**
-- [AdminOrderDetailPage.tsx:162-188](file://frontend/src/pages/AdminOrderDetailPage.tsx#L162-L188)
-- [AdminOrderDetailPage.tsx:262-271](file://frontend/src/pages/AdminOrderDetailPage.tsx#L262-L271)
-- [AdminOrderDetailPage.tsx:770-800](file://frontend/src/pages/AdminOrderDetailPage.tsx#L770-L800)
+- [AdminOrderDetailPage.tsx:235-268](file://frontend/src/pages/AdminOrderDetailPage.tsx#L235-L268)
+- [AdminOrderDetailPage.tsx:934-1012](file://frontend/src/pages/AdminOrderDetailPage.tsx#L934-L1012)
+- [services/__init__.py:18-90](file://backend/apps/orders/services/__init__.py#L18-L90)
 
 **Section sources**
 - [AdminOrderDetailPage.tsx:43-110](file://frontend/src/pages/AdminOrderDetailPage.tsx#L43-L110)
 - [AdminOrderDetailPage.tsx:162-234](file://frontend/src/pages/AdminOrderDetailPage.tsx#L162-L234)
+- [AdminOrderDetailPage.tsx:235-268](file://frontend/src/pages/AdminOrderDetailPage.tsx#L235-L268)
 - [AdminOrderDetailPage.tsx:262-271](file://frontend/src/pages/AdminOrderDetailPage.tsx#L262-L271)
 - [AdminOrderDetailPage.tsx:770-800](file://frontend/src/pages/AdminOrderDetailPage.tsx#L770-L800)
+- [AdminOrderDetailPage.tsx:934-1012](file://frontend/src/pages/AdminOrderDetailPage.tsx#L934-L1012)
+
+### Enhanced Order Deletion Workflow
+
+**Updated** The order deletion workflow now provides comprehensive validation and error handling:
+
+#### Mandatory Reason Collection
+
+The delete dialog includes a required text input field with placeholder text explaining the purpose and audit log implications. The field is validated both on the frontend and backend to ensure a reason is always provided.
+
+#### JSON Body Data Transmission
+
+Instead of a simple DELETE request, the system now sends a JSON body containing:
+- `reason`: The mandatory deletion reason
+- `override_reason`: Optional override reason for unresolved refunds
+
+#### Enhanced Error Handling
+
+The system handles specific error scenarios:
+
+- **refund_unresolved**: When refunds are still pending or failed, the system blocks deletion unless an override reason is provided
+- **print_job_in_flight**: When print jobs are still in progress, deletion is blocked until jobs complete
+- **deletion_reason_required**: When no reason is provided, validation fails immediately
+
+#### Override Reason Support
+
+For unresolved refund scenarios, administrators can provide an override reason to bypass the refund block. This override reason is logged in the audit trail for accountability.
+
+```mermaid
+flowchart TD
+Start["Delete Order Request"] --> ValidateReason{"Reason provided?"}
+ValidateReason --> |No| BlockReason["Return 400: deletion_reason_required"]
+ValidateReason --> |Yes| CheckPrintJobs{"Print jobs in flight?"}
+CheckPrintJobs --> |Yes| BlockJobs["Return 409: print_job_in_flight"]
+CheckPrintJobs --> |No| ProcessRefunds["Process refunds"]
+ProcessRefunds --> CheckRefunds{"Unresolved refunds?"}
+CheckRefunds --> |Yes| CheckOverride{"Override reason provided?"}
+CheckOverride --> |No| BlockRefunds["Return 409: refund_unresolved"]
+CheckOverride --> |Yes| ProceedWithOverride["Proceed with override"]
+CheckRefunds --> |No| SoftDelete["Soft delete order"]
+ProceedWithOverride --> SoftDelete
+SoftDelete --> Success["Return 204 Success"]
+BlockReason --> Error["Display validation error"]
+BlockJobs --> Error
+BlockRefunds --> Error
+```
+
+**Diagram sources**
+- [services/__init__.py:18-90](file://backend/apps/orders/services/__init__.py#L18-L90)
+- [AdminOrderDetailPage.tsx:235-268](file://frontend/src/pages/AdminOrderDetailPage.tsx#L235-L268)
+
+**Section sources**
+- [services/__init__.py:18-90](file://backend/apps/orders/services/__init__.py#L18-L90)
+- [AdminOrderDetailPage.tsx:235-268](file://frontend/src/pages/AdminOrderDetailPage.tsx#L235-L268)
+- [AdminOrderDetailPage.tsx:934-1012](file://frontend/src/pages/AdminOrderDetailPage.tsx#L934-L1012)
+- [test_admin_delete.py:117-193](file://backend/apps/orders/test_admin_delete.py#L117-L193)
 
 ### File Review Mutations
 
@@ -487,6 +589,9 @@ AdminOrders --> AuthHook["components/auth useAuth"]
 AdminDetail --> AuthHook
 ApiClient --> Axios["axios"]
 ApiClient --> SessionEvents["session expired events"]
+AdminDetail --> DeletionService["orders/services/__init__.py"]
+DeletionService --> AuditLog["activitylog services"]
+DeletionService --> PaymentService["payments services"]
 ```
 
 **Diagram sources**
@@ -494,6 +599,7 @@ ApiClient --> SessionEvents["session expired events"]
 - [AdminOrderDetailPage.tsx:1-41](file://frontend/src/pages/AdminOrderDetailPage.tsx#L1-L41)
 - [FileReviewCard.tsx:1-96](file://frontend/src/components/FileReviewCard.tsx#L1-L96)
 - [api.ts:1-12](file://frontend/src/lib/api.ts#L1-L12)
+- [services/__init__.py:1-90](file://backend/apps/orders/services/__init__.py#L1-L90)
 
 **Section sources**
 - [AdminOrdersPage.tsx:1-42](file://frontend/src/pages/AdminOrdersPage.tsx#L1-L42)
@@ -518,8 +624,7 @@ Recommended additional considerations:
 - Keep toast messages short so they do not block important UI.
 - Prefer targeted invalidation over global cache resets.
 - Monitor long-running printer sync operations and consider progress feedback if the backend supports it.
-
-[No sources needed since this section provides general guidance]
+- **Enhanced deletion performance**: The mandatory reason validation happens on the frontend to prevent unnecessary server round trips for invalid deletions.
 
 ## Troubleshooting Guide
 
@@ -532,6 +637,28 @@ Recommended additional considerations:
 | Error toast shows a generic message | Unknown error shape | Inspect the axios error and ensure the backend returns a DRF-compatible error body |
 | Session expires mid-operation | Access token expired and refresh failed | Clear browser state, sign in again, and retry the action |
 | List shows stale data after mutation | Cache not invalidated | Ensure the mutation invalidates `admin-orders` and updates the single order cache |
+| Delete button disabled | Missing deletion reason | Enter a required reason in the delete dialog |
+| Delete blocked with refund_unresolved | Unresolved refunds pending | Provide an override reason or wait for refund reconciliation |
+| Delete blocked with print_job_in_flight | Print jobs still processing | Wait for print jobs to complete before attempting deletion |
+
+### Enhanced Deletion Error Scenarios
+
+**Updated** The enhanced deletion workflow provides specific error handling:
+
+#### Validation Errors
+- **Missing reason**: The frontend validates that a reason is provided before allowing the delete action
+- **Empty reason**: Whitespace-only reasons are rejected by both frontend and backend validation
+
+#### Business Rule Violations
+- **refund_unresolved**: Occurs when refunds are still in REQUESTED, PROCESSING, UNKNOWN, or FAILED status
+  - Solution: Wait for refund reconciliation OR provide an override reason
+- **print_job_in_flight**: Occurs when print jobs are in CREATED, SUBMITTED, EXECUTED, or PRINTING status
+  - Solution: Wait for print jobs to complete (no override available)
+
+#### Error Display Patterns
+- **Inline error display**: Specific deletion errors are displayed within the delete dialog rather than as toasts
+- **Override reason field**: Only appears for refund_unresolved scenarios
+- **Validation feedback**: Real-time validation provides immediate feedback to users
 
 ### Error Handling Patterns
 
@@ -548,11 +675,15 @@ Pages complement this with retry buttons, empty states, and loading skeletons.
 - [api.ts:239-251](file://frontend/src/lib/api.ts#L239-L251)
 - [AsyncBoundary.tsx:81-100](file://frontend/src/components/AsyncBoundary.tsx#L81-L100)
 - [AdminOrdersPage.tsx:620-657](file://frontend/src/pages/AdminOrdersPage.tsx#L620-L657)
+- [AdminOrderDetailPage.tsx:235-268](file://frontend/src/pages/AdminOrderDetailPage.tsx#L235-L268)
+- [services/__init__.py:18-90](file://backend/apps/orders/services/__init__.py#L18-L90)
 
 ## Conclusion
 
 The bulk operations and administrative actions in the order management interface follow a consistent, predictable pattern. Mutations drive server changes, toast notifications communicate outcomes, and React Query caches keep the list and detail views synchronized. Role-based access control ensures that only shop administrators can perform sensitive actions such as cancelling orders, recording payments, completing catalogue jobs in-house, and deleting orders. Confirmation dialogs protect destructive workflows, while targeted cache invalidation and single-order updates provide fast, reliable feedback.
 
-For future improvements, consider adding explicit progress indicators for long-running printer syncs, expanding retry options for failed mutations, and documenting backend permission checks alongside the frontend visibility rules.
+**Updated** The enhanced order deletion functionality now provides comprehensive validation and error handling. Mandatory reason collection ensures proper audit trails, JSON body transmission enables structured data exchange, and specialized error handling for refund_unresolved and print_job_in_flight scenarios provides clear guidance to administrators. The override reason support allows controlled exceptions for unresolved refunds while maintaining audit compliance.
+
+For future improvements, consider adding explicit progress indicators for long-running printer syncs, expanding retry options for failed mutations, documenting backend permission checks alongside the frontend visibility rules, and potentially adding bulk deletion capabilities with batch validation.
 
 [No sources needed since this section summarizes without analyzing specific files]

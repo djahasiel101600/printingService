@@ -1146,3 +1146,78 @@ class Buy1Take1Tests(PromotionTestCase):
         self.assertEqual(invalid.status_code, 400, invalid.content)
         self.assertIn("b1t1_quantity_threshold", invalid.json())
 
+
+class PromotionCodeAPITests(PromotionTestCase):
+    """Admin CRUD surface for the codes a `requires_code` offer needs.
+
+    The nested route hands the promotion id to the view as a URL keyword, so these
+    tests walk the real path rather than the serializer: a name that stops matching
+    the view's signature surfaces as a 500, not a validation error.
+    """
+
+    def setUp(self):
+        self.admin_client = APIClient()
+        self.admin_client.force_authenticate(user=self.admin)
+        self.anon = APIClient()
+
+    def test_admin_lists_and_creates_codes_on_a_promotion(self):
+        promotion = self.promotion(name="Twenty percent off", value=20, requires_code=True)
+        url = f"/api/admin/promotions/{promotion.pk}/codes/"
+        self.assertEqual(self.admin_client.get(url).json(), [])
+
+        created = self.admin_client.post(url, {
+            "code": " welcome 20 ",
+            "is_active": True,
+            "max_redemptions": 50,
+        }, format="json")
+        self.assertEqual(created.status_code, 201, created.content)
+        self.assertEqual(created.json()["code"], "WELCOME20")
+        self.assertEqual(created.json()["max_redemptions"], 50)
+        self.assertEqual(created.json()["redemption_count"], 0)
+        self.assertEqual(PromotionCode.objects.get(promotion=promotion).code, "WELCOME20")
+        self.assertEqual([row["code"] for row in self.admin_client.get(url).json()], ["WELCOME20"])
+
+    def test_a_code_without_a_limit_stays_unlimited(self):
+        promotion = self.promotion(name="No limit", requires_code=True)
+        created = self.admin_client.post(
+            f"/api/admin/promotions/{promotion.pk}/codes/", {"code": "OPEN"}, format="json",
+        )
+        self.assertEqual(created.status_code, 201, created.content)
+        self.assertIsNone(created.json()["max_redemptions"])
+
+    def test_duplicate_code_is_a_validation_error_not_a_server_error(self):
+        first = self.promotion(name="First")
+        second = self.promotion(name="Second", slug="second-offer")
+        self.admin_client.post(f"/api/admin/promotions/{first.pk}/codes/", {"code": "TAKE10"}, format="json")
+
+        clash = self.admin_client.post(
+            f"/api/admin/promotions/{second.pk}/codes/", {"code": "TAKE10"}, format="json",
+        )
+        self.assertEqual(clash.status_code, 400, clash.content)
+        self.assertIn("code", clash.json())
+        self.assertEqual(PromotionCode.objects.filter(code="TAKE10").count(), 1)
+
+    def test_blank_code_is_rejected(self):
+        promotion = self.promotion(name="Blank")
+        response = self.admin_client.post(
+            f"/api/admin/promotions/{promotion.pk}/codes/", {"code": "   "}, format="json",
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+
+    def test_missing_promotion_is_not_found(self):
+        url = "/api/admin/promotions/999999/codes/"
+        self.assertEqual(self.admin_client.get(url).status_code, 404)
+        self.assertEqual(
+            self.admin_client.post(url, {"code": "ORPHAN"}, format="json").status_code, 404,
+        )
+
+    def test_code_endpoints_are_admin_only(self):
+        promotion = self.promotion(name="Private codes", requires_code=True)
+        url = f"/api/admin/promotions/{promotion.pk}/codes/"
+        self.assertIn(self.anon.get(url).status_code, (401, 403))
+        self.assertIn(self.anon.post(url, {"code": "SNEAK"}, format="json").status_code, (401, 403))
+        customer_client = APIClient()
+        customer_client.force_authenticate(user=self.customer)
+        self.assertEqual(customer_client.post(url, {"code": "SNEAK"}, format="json").status_code, 403)
+        self.assertFalse(PromotionCode.objects.filter(code="SNEAK").exists())
+

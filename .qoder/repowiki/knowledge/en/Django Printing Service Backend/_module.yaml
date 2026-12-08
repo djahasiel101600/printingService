@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: ""
-title: Django Backend & Vite Frontend for the Printing Service
+title: Django Printing Service Backend
 scope: []
 source_files: []
 depends_on: []

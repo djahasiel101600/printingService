@@ -7,24 +7,24 @@ category: adr
 
 # Merge product and promotion criteria with strictest-wins conflict policy
 
-_Source: coding plans from commit period ea39ef0 → 449386c — records intent at planning time; the implementation may lag or differ._
+_Source: coding plans from commit period c8ee9da → 92b78e2 — records intent at planning time; the implementation may lag or differ._
 
 **Status:** accepted
 
 ## Context
-A product and an attached promotion can both declare rules. When they overlap, the system must produce a single deterministic set of requirements without manual reconciliation, and must fail fast when the combination is unsatisfiable.
+A Product and a Promotion can both declare criteria on the same order. The system must combine them deterministically and surface conflicts early, while keeping enforcement non-retroactive.
 
 ## Decision drivers
 - deterministic merge
-- fail-fast on impossible combinations
-- additive union so promotions tighten but never relax product rules
+- fail-fast on unsatisfiable combinations
+- no retroactive enforcement of existing orders
 
 ## Considered options
-- **Strictest-wins per type (max for minimums, min for maximums, intersection for allow-lists, union for required sets)** — pros: predictable, fails early with `criteria_conflict` on empty intersections, additive semantics; cons: requires explicit handling per rule type in the merge function
-- **Promotion overrides product entirely** _(rejected)_ — pros: simple; cons: loses product-level safety nets; not additive
+- **Strictest-wins per type (max for minimums, min for maximums, component-wise max for resolution, intersection for file types, union for required fields)** — pros: predictable, catches unsatisfiable combos via empty intersection → `criteria_conflict`, keeps both surfaces useful; cons: requires careful per-type semantics
+- **First-wins or last-wins override** _(rejected)_ — pros: simpler; cons: silently discards the other side's intent; harder to explain to admins
 
 ## Decision
-Implement `merge_rules(*rule_lists)` that unions lists and applies strictest-wins per type (`minimum_files`/`minimum_file_size` take max, `maximum_file_size` takes min, `min_resolution` is component-wise max, `required_file_type` is intersection, `required_fields` is set union); an empty intersection returns `criteria_conflict`.
+Adopt an additive union where same-type rules take the strictest bound (`minimum_files`/`minimum_file_size` = max, `maximum_file_size` = min, `min_resolution` = component-wise max, `required_file_type` = intersection, `required_fields` = set union). An empty intersection yields a `criteria_conflict` error. Enforcement runs at order creation, file reupload, and quote hinting only — never retroactively.
 
 ## Consequences
-Merging happens at order creation, file reupload, and quote hinting only; existing orders/promotions are unaffected because the field defaults to `[]`. Conflicts surface as a structured 400 error naming each failed rule, and the frontend renders them inline.
+Admins get a clear failure when combining incompatible rules instead of silent precedence surprises. The frontend mirrors this merge in `lib/criteria.ts` (`mergeCriteria`) and prefers the server-merged `quote.criteria` when present, falling back to local merge. Enforcement points are limited to `OrderCreateView.post`, `ClientFileReuploadView`, and `QuoteView.post` catalogue branch.

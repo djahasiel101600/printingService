@@ -3,11 +3,11 @@ schema_version: 1
 locale: en-US
 branch: main
 nodes_managed: true
-exported_at: "2026-12-05T01:57:14Z"
+exported_at: "2026-12-05T06:28:28Z"
 modules:
     "":
-        dir_name: Django Backend & Vite Frontend for the Printing Service
-        title: Django Backend & Vite Frontend for the Printing Service
+        dir_name: Django Printing Service Backend
+        title: Django Printing Service Backend
         scope: []
         source_files: []
         children: []

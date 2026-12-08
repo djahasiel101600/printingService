@@ -12,14 +12,18 @@
 - [AdminOrderDetailPage.tsx](file://frontend/src/pages/AdminOrderDetailPage.tsx)
 - [index.css](file://frontend/src/index.css)
 - [tailwind.config.js](file://frontend/tailwind.config.js)
+- [notification_models.py](file://backend/apps/notifications/models.py)
+- [staff_new_order.html](file://backend/apps/notifications/templates/emails/staff_new_order.html)
+- [staff_new_order.txt](file://backend/apps/notifications/templates/emails/staff_new_order.txt)
 </cite>
 
 ## Update Summary
 **Changes Made**
-- Updated Frontend Status Mapping and Phases section to document new brand color system and component styling
-- Added documentation for brand-specific visual components used in order detail pages
-- Enhanced UI presentation details for both customer and admin order interfaces
-- Updated references to reflect new CSS classes and Tailwind configuration for brand consistency
+- Added comprehensive documentation for staff notification integration via notify_staff_of_placement() function
+- Updated lifecycle section to document automatic staff alerting when orders transition from draft to processing status
+- Added new section detailing staff notification system architecture and behavior
+- Enhanced webhook and email notifications section to include staff-specific notifications
+- Updated diagrams to show staff notification flow alongside customer notifications
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -33,16 +37,17 @@
 9. [Conclusion](#conclusion)
 
 ## Introduction
-This document explains the order lifecycle state management for the printing service. It covers all supported order states, valid transitions, validation rules, business logic that governs changes, example progressions from creation to completion, error scenarios when invalid transitions are attempted, and webhook/email notifications triggered by state changes. The backend enforces a locked state machine; the frontend exposes human-friendly labels and phases for both customers and staff with updated brand styling and consistent visual components.
+This document explains the order lifecycle state management for the printing service. It covers all supported order states, valid transitions, validation rules, business logic that governs changes, example progressions from creation to completion, error scenarios when invalid transitions are attempted, and webhook/email notifications triggered by state changes. The backend enforces a locked state machine; the frontend exposes human-friendly labels and phases for both customers and staff with updated brand styling and consistent visual components. **Updated** The system now includes automatic staff notification integration that alerts active administrators and approvers when orders transition from draft to processing status.
 
 ## Project Structure
 The order lifecycle spans several layers:
 - Data model and status definitions live in the orders app models.
 - A dedicated lifecycle service validates and applies transitions atomically.
 - Views expose endpoints that call into the lifecycle service.
-- Notifications enqueue customer emails on relevant transitions.
+- Notifications enqueue customer emails on relevant transitions and automatically alert staff for new orders.
 - Frontend constants map backend statuses to readable labels and phases.
 - Brand-specific CSS components provide consistent visual styling across order detail pages.
+- Staff notification system creates in-app alerts and sends emails to active admins and approvers.
 
 ```mermaid
 graph TB
@@ -51,6 +56,7 @@ FE_CONST["Frontend Status Constants"]
 FE_ADMIN["Admin Order Detail Page"]
 FE_CUSTOMER["Customer Order Detail Page"]
 BRAND_STYLES["Brand CSS Components"]
+NOTIFICATION_BELL["Staff Notification Bell"]
 end
 subgraph "Backend Orders App"
 URLS["URL Router"]
@@ -58,17 +64,29 @@ VIEWS["API Views"]
 MODELS["Order Model + Choices"]
 LIFECYCLE["Lifecycle Service"]
 NOTIFICATIONS["Notification Service"]
+STAFF_NOTIFS["Staff Notification System"]
+end
+subgraph "Notifications App"
+NOTIF_MODELS["Notification Models"]
+EMAIL_OUTBOX["Email Outbox"]
+STAFF_TEMPLATES["Staff Email Templates"]
 end
 FE_CONST --> VIEWS
 FE_ADMIN --> URLS
 FE_CUSTOMER --> URLS
 BRAND_STYLES --> FE_ADMIN
 BRAND_STYLES --> FE_CUSTOMER
+NOTIFICATION_BELL --> NOTIF_MODELS
 URLS --> VIEWS
 VIEWS --> MODELS
 VIEWS --> LIFECYCLE
 LIFECYCLE --> MODELS
 LIFECYCLE --> NOTIFICATIONS
+NOTIFICATIONS --> STAFF_NOTIFS
+STAFF_NOTIFS --> NOTIF_MODELS
+STAFF_NOTIFS --> EMAIL_OUTBOX
+NOTIFICATIONS --> EMAIL_OUTBOX
+NOTIF_MODELS --> STAFF_TEMPLATES
 ```
 
 **Diagram sources**
@@ -77,6 +95,8 @@ LIFECYCLE --> NOTIFICATIONS
 - [models.py:27-147](file://backend/apps/orders/models.py#L27-L147)
 - [lifecycle.py:14-78](file://backend/apps/orders/services/lifecycle.py#L14-L78)
 - [notifications.py:41-57](file://backend/apps/orders/services/notifications.py#L41-L57)
+- [notifications.py:136-214](file://backend/apps/orders/services/notifications.py#L136-L214)
+- [notification_models.py:6-54](file://backend/apps/notifications/models.py#L6-L54)
 - [constants.ts:39-167](file://frontend/src/lib/constants.ts#L39-L167)
 - [OrderDetailPage.tsx:43-83](file://frontend/src/pages/OrderDetailPage.tsx#L43-L83)
 - [AdminOrderDetailPage.tsx:43-83](file://frontend/src/pages/AdminOrderDetailPage.tsx#L43-L83)
@@ -88,6 +108,8 @@ LIFECYCLE --> NOTIFICATIONS
 - [models.py:27-147](file://backend/apps/orders/models.py#L27-L147)
 - [lifecycle.py:14-78](file://backend/apps/orders/services/lifecycle.py#L14-L78)
 - [notifications.py:41-57](file://backend/apps/orders/services/notifications.py#L41-L57)
+- [notifications.py:136-214](file://backend/apps/orders/services/notifications.py#L136-L214)
+- [notification_models.py:6-54](file://backend/apps/notifications/models.py#L6-L54)
 - [constants.ts:39-167](file://frontend/src/lib/constants.ts#L39-L167)
 - [OrderDetailPage.tsx:43-83](file://frontend/src/pages/OrderDetailPage.tsx#L43-L83)
 - [AdminOrderDetailPage.tsx:43-83](file://frontend/src/pages/AdminOrderDetailPage.tsx#L43-L83)
@@ -98,6 +120,7 @@ LIFECYCLE --> NOTIFICATIONS
 - Order model defines all status choices and timestamps used by the lifecycle (for example, approved_at and completed_at).
 - Lifecycle service defines terminal states, allowed transitions, validation rules, and atomic application of changes with audit history and event emission.
 - Notification service sends customer-facing emails for placement and status updates, while remaining best-effort so failures never block transitions.
+- **New** Staff notification system creates in-app notifications and sends emails to active admins and approvers when orders first enter the pipeline.
 - API views orchestrate order creation, resubmission, admin actions, and delegate status changes to the lifecycle service.
 - Frontend constants provide display labels, phases, and terminal-state detection for UI rendering.
 - Brand-specific CSS components provide consistent visual styling including gradients, shadows, and semantic color tokens.
@@ -106,6 +129,7 @@ Key responsibilities:
 - State definition and persistence: models.py
 - Transition validation and enforcement: lifecycle.py
 - Customer communication: notifications.py
+- **New** Staff alerting: notifications.py (notify_staff_of_placement)
 - Endpoint entry points: views.py and urls.py
 - User-facing labels and phases: constants.ts, OrderDetailPage.tsx, and AdminOrderDetailPage.tsx
 - Visual branding and styling: index.css and tailwind.config.js
@@ -114,6 +138,7 @@ Key responsibilities:
 - [models.py:27-147](file://backend/apps/orders/models.py#L27-L147)
 - [lifecycle.py:14-78](file://backend/apps/orders/services/lifecycle.py#L14-L78)
 - [notifications.py:41-57](file://backend/apps/orders/services/notifications.py#L41-L57)
+- [notifications.py:136-214](file://backend/apps/orders/services/notifications.py#L136-L214)
 - [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
 - [urls.py:30-60](file://backend/apps/orders/urls.py#L30-L60)
 - [constants.ts:39-167](file://frontend/src/lib/constants.ts#L39-L167)
@@ -129,6 +154,7 @@ The lifecycle is enforced centrally. Any status change goes through a single tra
 - Persists the new status, timestamps, and audit history.
 - Emits observability events.
 - Triggers customer notifications.
+- **New** Automatically alerts staff when orders first enter the pipeline.
 
 ```mermaid
 sequenceDiagram
@@ -136,14 +162,21 @@ participant Client as "Client / Admin UI"
 participant View as "Order View"
 participant Lifecycle as "Lifecycle Service"
 participant DB as "Order Model"
-participant Notify as "Notifications"
+participant Notify as "Customer Notifications"
+participant StaffNotify as "Staff Notifications"
+participant NotifModel as "Notification Model"
+participant EmailOutbox as "Email Outbox"
 Client->>View : "POST /admin/orders/{id}/actions/{action}"
 View->>Lifecycle : "transition_order(order, new_status, note, actor)"
 Lifecycle->>DB : "select_for_update()"
 Lifecycle->>Lifecycle : "Validate target & business rules"
 Lifecycle->>DB : "Update status, timestamps, history"
 Lifecycle->>Notify : "notify_status_change(order, old, new, note)"
-Notify-->>Lifecycle : "Enqueued (best-effort)"
+Notify-->>EmailOutbox : "Enqueue customer email (best-effort)"
+Lifecycle->>StaffNotify : "notify_staff_of_placement(order, old, new, note)"
+StaffNotify->>NotifModel : "Create in-app notifications"
+StaffNotify->>EmailOutbox : "Enqueue staff emails (best-effort)"
+StaffNotify-->>Lifecycle : "Alerted count"
 Lifecycle-->>View : "Updated Order"
 View-->>Client : "200 OK with updated order"
 ```
@@ -152,6 +185,8 @@ View-->>Client : "200 OK with updated order"
 - [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
 - [lifecycle.py:274-332](file://backend/apps/orders/services/lifecycle.py#L274-L332)
 - [notifications.py:60-95](file://backend/apps/orders/services/notifications.py#L60-L95)
+- [notifications.py:136-214](file://backend/apps/orders/services/notifications.py#L136-L214)
+- [notification_models.py:6-54](file://backend/apps/notifications/models.py#L6-L54)
 - [models.py:197-211](file://backend/apps/orders/models.py#L197-L211)
 
 ## Detailed Component Analysis
@@ -170,8 +205,8 @@ Valid transitions are defined centrally and enforced at runtime. Examples:
 ```mermaid
 stateDiagram-v2
 [*] --> Draft
-Draft --> AwaitingPayment : "Submit order"
-Draft --> PendingReview : "Free promo / direct submit"
+Draft --> AwaitingPayment : "Submit order<br/>(Staff alerted)"
+Draft --> PendingReview : "Free promo / direct submit<br/>(Staff alerted)"
 Draft --> Cancelled : "Cancel"
 AwaitingPayment --> PendingReview : "Pay or skip payment"
 AwaitingPayment --> Rejected : "Decline"
@@ -240,12 +275,14 @@ ValidateTarget --> Allowed{"Allowed?"}
 Allowed -- "No" --> Reject["Return error code<br/>(invalid_status,<br/>terminal_order,<br/>invalid_transition,<br/>balance_due,<br/>print_jobs_incomplete)"]
 Allowed -- "Yes" --> Apply["Apply transition:<br/>update status, timestamps,<br/>history, audit log"]
 Apply --> Notify["Enqueue customer notification"]
-Notify --> Done(["Order Updated"])
+Notify --> StaffNotify["Alert staff if first<br/>entry to pipeline"]
+StaffNotify --> Done(["Order Updated"])
 ```
 
 **Diagram sources**
 - [lifecycle.py:109-172](file://backend/apps/orders/services/lifecycle.py#L109-L172)
 - [lifecycle.py:174-245](file://backend/apps/orders/services/lifecycle.py#L174-L245)
+- [notifications.py:136-214](file://backend/apps/orders/services/notifications.py#L136-L214)
 
 **Section sources**
 - [urls.py:30-60](file://backend/apps/orders/urls.py#L30-L60)
@@ -260,25 +297,28 @@ Notify --> Done(["Order Updated"])
 - Admin actions: AdminOrderActionView routes actions like approve, reject, request_revision, hold, resolve_hold, ready, complete, cancel, record_payment, and reprint. Each action calls transition_order with appropriate notes and actors.
 - Terminal handling: Completed, rejected, and cancelled orders require admin reopening to continue workflow.
 - Audit trail: Every transition records from/to status, note, actor, and emits observability events.
+- **New** Staff alerting: When orders first transition out of draft into awaiting_payment or pending_review, the system automatically creates in-app notifications and sends emails to all active admins and approvers.
 
 Examples:
 - Free promotional orders go directly to pending review.
 - Paid orders transition to awaiting_payment first.
 - Rejections release reserved promotions.
 - Completion locks pricing and sets completed timestamp.
+- **New** First entry to pipeline triggers staff notifications (only once per order).
 
 **Section sources**
 - [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
 - [views.py:1800-1840](file://backend/apps/orders/views.py#L1800-L1840)
 - [lifecycle.py:174-245](file://backend/apps/orders/services/lifecycle.py#L174-L245)
 - [lifecycle.py:335-369](file://backend/apps/orders/services/lifecycle.py#L335-L369)
+- [notifications.py:136-214](file://backend/apps/orders/services/notifications.py#L136-L214)
 
 ### Example Progression: Creation to Completion
 A typical successful flow:
 1. Client submits files and specs → order created in draft.
-2. Payment processed or free promo → transition to awaiting_payment or pending_review.
+2. Payment processed or free promo → transition to awaiting_payment or pending_review (staff automatically alerted).
 3. Staff reviews → approve to approved_queued or request revision.
-4. If revision requested → client resubmits → back to pending_review.
+4. If revision requested → client resubmits → back to pending_review (no additional staff alert).
 5. Approve → approved_queued.
 6. Start printing → printing.
 7. All jobs complete → printed_ready.
@@ -289,10 +329,14 @@ sequenceDiagram
 participant Client as "Client"
 participant Create as "OrderCreateView"
 participant Lifecycle as "Lifecycle Service"
+participant StaffNotify as "Staff Notification System"
 participant Admin as "Admin Actions"
 participant Printer as "Printing Service"
 Client->>Create : "POST /api/orders/"
 Create->>Lifecycle : "transition to awaiting_payment or pending_review"
+Lifecycle->>StaffNotify : "notify_staff_of_placement (first entry)"
+StaffNotify->>StaffNotify : "Create in-app notifications"
+StaffNotify->>StaffNotify : "Send emails to active admins/approvers"
 Lifecycle-->>Create : "Order updated"
 Admin->>Lifecycle : "approve -> approved_queued"
 Admin->>Lifecycle : "start printing -> printing"
@@ -306,6 +350,7 @@ Admin->>Lifecycle : "complete -> completed"
 - [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
 - [views.py:1800-1840](file://backend/apps/orders/views.py#L1800-L1840)
 - [lifecycle.py:274-332](file://backend/apps/orders/services/lifecycle.py#L274-L332)
+- [notifications.py:136-214](file://backend/apps/orders/services/notifications.py#L136-L214)
 
 ### Error Scenarios When Invalid Transitions Are Attempted
 Common errors returned by the lifecycle:
@@ -335,6 +380,14 @@ Behavior:
 - Notifications are best-effort and enqueued asynchronously; failures do not block transitions.
 - Settings flag EMAIL_NOTIFICATIONS_ENABLED controls whether emails are sent.
 
+**New** Staff notifications are automatically triggered when orders first enter the pipeline:
+- **Trigger**: First transition from draft to awaiting_payment or pending_review.
+- **Recipients**: All active admins and approvers (role-based filtering).
+- **Channels**: Both in-app notifications (via Notification model) and email notifications.
+- **Idempotency**: Guaranteed by unique constraint on (recipient, kind, order) and deduplication keys.
+- **Best-effort**: Failures are logged but never break the order transition.
+- **Content**: Includes tracking ID, client name, product details, quantity, amount, and direct links to order management.
+
 ```mermaid
 flowchart TD
 Transition["Status Change"] --> Silent{"Silent status?"}
@@ -346,18 +399,56 @@ Enabled -- "No" --> Log["Log and skip"]
 Enabled -- "Yes" --> Recipient{"Has email?"}
 Recipient -- "No" --> Log
 Recipient -- "Yes" --> Enqueue["Enqueue email"]
-Enqueue --> Done(["Best-effort delivery"])
+Enqueue --> CheckPlacement{"First entry to pipeline?"}
+CheckPlacement -- "Yes" --> StaffAlert["Alert staff:<br/>Create notifications + Send emails"]
+CheckPlacement -- "No" --> Done(["Best-effort delivery"])
+StaffAlert --> Done
 ```
 
 **Diagram sources**
 - [notifications.py:41-57](file://backend/apps/orders/services/notifications.py#L41-L57)
 - [notifications.py:60-95](file://backend/apps/orders/services/notifications.py#L60-L95)
+- [notifications.py:136-214](file://backend/apps/orders/services/notifications.py#L136-L214)
 - [notifications.py:176-195](file://backend/apps/orders/services/notifications.py#L176-L195)
 
 **Section sources**
 - [notifications.py:41-57](file://backend/apps/orders/services/notifications.py#L41-L57)
 - [notifications.py:60-95](file://backend/apps/orders/services/notifications.py#L60-L95)
+- [notifications.py:136-214](file://backend/apps/orders/services/notifications.py#L136-L214)
 - [notifications.py:176-195](file://backend/apps/orders/services/notifications.py#L176-L195)
+
+### Staff Notification System
+**New** The staff notification system provides automatic alerting when orders first enter the processing pipeline. This ensures that administrators and approvers are immediately aware of new orders requiring attention.
+
+**Key Features:**
+- **Automatic triggering**: Activates when orders transition from draft to awaiting_payment or pending_review.
+- **Dual channels**: Creates both in-app notifications (visible in dashboard bell) and email notifications.
+- **Role-based recipients**: Targets active admins and approvers only.
+- **Idempotent design**: Prevents duplicate notifications using database constraints and deduplication keys.
+- **Rich content**: Includes order details, tracking information, client data, and direct links.
+- **Best-effort delivery**: Failures are logged but never interrupt order processing.
+
+**Implementation Details:**
+- Uses `notify_staff_of_placement()` function called automatically from lifecycle transitions.
+- Creates Notification model rows with unique constraint preventing duplicates.
+- Sends emails through the same durable outbox system used for customer notifications.
+- Emits observability events for monitoring and debugging.
+- Provides rich context including order facts, amounts, quantities, and metadata.
+
+**Staff Alert Content:**
+- Tracking ID and client name prominently displayed
+- Product details and quantity information
+- Order total and balance due amounts
+- File count and current status
+- Direct link to review queue
+- Optional staff notes when provided
+
+**Section sources**
+- [notifications.py:136-214](file://backend/apps/orders/services/notifications.py#L136-L214)
+- [notifications.py:217-250](file://backend/apps/orders/services/notifications.py#L217-L250)
+- [notification_models.py:6-54](file://backend/apps/notifications/models.py#L6-L54)
+- [staff_new_order.html:1-25](file://backend/apps/notifications/templates/emails/staff_new_order.html#L1-L25)
+- [staff_new_order.txt:1-19](file://backend/apps/notifications/templates/emails/staff_new_order.txt#L1-L19)
 
 ### Frontend Status Mapping and Phases
 Frontend constants define:
@@ -368,7 +459,7 @@ Frontend constants define:
 
 This ensures consistent messaging across UI components such as badges, banners, and steppers.
 
-**Updated** The order detail pages now use brand-specific styling components that provide consistent visual presentation across both customer and admin interfaces.
+**Updated** The order detail pages now use brand-specific styling components that provide consistent visual presentation across both customer and admin interfaces. The staff notification bell integrates seamlessly with the existing notification system to display new order alerts.
 
 **Section sources**
 - [constants.ts:39-167](file://frontend/src/lib/constants.ts#L39-L167)
@@ -410,6 +501,7 @@ The lifecycle depends on:
 - Observability events for monitoring.
 - Promotions services for reservation/release on certain transitions.
 - Notifications for customer communication.
+- **New** Staff notification system for automatic admin/approver alerting.
 
 ```mermaid
 graph LR
@@ -417,7 +509,11 @@ MODELS["Order Model"] --> LIFECYCLE["Lifecycle Service"]
 LOGGING["Activity Logging"] --> LIFECYCLE
 OBSERVABILITY["Observability Events"] --> LIFECYCLE
 PROMOTIONS["Promotions Services"] --> LIFECYCLE
-NOTIFICATIONS["Notifications"] --> LIFECYCLE
+NOTIFICATIONS["Customer Notifications"] --> LIFECYCLE
+STAFF_NOTIFS["Staff Notification System"] --> LIFECYCLE
+NOTIF_MODELS["Notification Models"] --> STAFF_NOTIFS
+EMAIL_OUTBOX["Email Outbox"] --> STAFF_NOTIFS
+EMAIL_OUTBOX --> NOTIFICATIONS
 VIEWS["API Views"] --> LIFECYCLE
 ```
 
@@ -425,11 +521,15 @@ VIEWS["API Views"] --> LIFECYCLE
 - [lifecycle.py:1-12](file://backend/apps/orders/services/lifecycle.py#L1-L12)
 - [lifecycle.py:174-245](file://backend/apps/orders/services/lifecycle.py#L174-L245)
 - [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
+- [notifications.py:136-214](file://backend/apps/orders/services/notifications.py#L136-L214)
+- [notification_models.py:6-54](file://backend/apps/notifications/models.py#L6-L54)
 
 **Section sources**
 - [lifecycle.py:1-12](file://backend/apps/orders/services/lifecycle.py#L1-L12)
 - [lifecycle.py:174-245](file://backend/apps/orders/services/lifecycle.py#L174-L245)
 - [views.py:212-446](file://backend/apps/orders/views.py#L212-L446)
+- [notifications.py:136-214](file://backend/apps/orders/services/notifications.py#L136-L214)
+- [notification_models.py:6-54](file://backend/apps/notifications/models.py#L6-L54)
 
 ## Performance Considerations
 - Atomic transactions and row locking prevent race conditions during concurrent status changes.
@@ -437,6 +537,7 @@ VIEWS["API Views"] --> LIFECYCLE
 - Audit logging and event emission add minimal overhead but improve traceability.
 - Frontend label resolution is centralized to reduce duplication and ensure consistency.
 - Brand styling components are optimized for performance with CSS custom properties and efficient class composition.
+- **New** Staff notification system uses database constraints and deduplication keys to prevent duplicate alerts while maintaining optimal performance.
 
 ## Troubleshooting Guide
 When encountering lifecycle issues:
@@ -446,11 +547,13 @@ When encountering lifecycle issues:
 - Confirm email settings if notifications were expected but not received.
 - Review audit history and activity logs for the order's transition trail.
 - Verify brand styling is properly loaded if visual components appear incorrectly.
+- **New** Check staff notification system: verify active admin/approver accounts exist, check notification database entries, and confirm email delivery logs.
 
 **Section sources**
 - [lifecycle.py:81-106](file://backend/apps/orders/services/lifecycle.py#L81-L106)
 - [lifecycle.py:109-172](file://backend/apps/orders/services/lifecycle.py#L109-L172)
 - [notifications.py:60-95](file://backend/apps/orders/services/notifications.py#L60-L95)
+- [notifications.py:136-214](file://backend/apps/orders/services/notifications.py#L136-L214)
 
 ## Conclusion
-The order lifecycle is strictly enforced through a central transition service that validates allowed moves, applies business rules, persists audit history, emits events, and triggers customer notifications. Endpoints route user actions into this service, ensuring consistency across creation, review, approval, printing, readiness, completion, cancellation, and rejection. Frontend constants provide clear, audience-appropriate labels and phases, improving usability while preserving backend integrity. The updated brand styling system ensures consistent visual presentation across both customer and admin order interfaces, with semantic color separation between brand actions and order status indicators.
+The order lifecycle is strictly enforced through a central transition service that validates allowed moves, applies business rules, persists audit history, emits events, and triggers customer notifications. Endpoints route user actions into this service, ensuring consistency across creation, review, approval, printing, readiness, completion, cancellation, and rejection. Frontend constants provide clear, audience-appropriate labels and phases, improving usability while preserving backend integrity. The updated brand styling system ensures consistent visual presentation across both customer and admin order interfaces, with semantic color separation between brand actions and order status indicators. **Updated** The integrated staff notification system automatically alerts administrators and approvers when orders first enter the pipeline, providing both in-app notifications and email alerts through a robust, idempotent design that never interrupts order processing.

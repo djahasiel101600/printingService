@@ -1,0 +1,6 @@
+- Typed validation rules are registered centrally in `apps/common/criteria.py` via parallel `CRITERION_TYPES` (schema validator) and `CRITERION_CHECKS` (runtime evaluator) dicts keyed by rule type, so adding a new criterion means registering one entry in each dict plus its validator/check/humanizer functions.
+- Both `Product` and `Promotion` attach the same `validate_validation_criteria` model-field validator to their `validation_criteria` JSONField, keeping save-time schema enforcement identical across domains.
+- Rule merging follows a strictest-wins policy per type — e.g. `max()` for minimum bounds, `min()` for maximum bounds, set intersection for allowed MIME types — implemented in `_merge_pair` and exposed through `merge_rules`.
+- Runtime failures are returned as frozen `CriterionFailure` dataclasses carrying `type`, `required`, `actual` and a human-readable `hint`, with `as_dict()` serialising them for API responses.
+- Human-readable hints are produced by `humanize_rules` / `_hint`, which prefer a custom `message` field on the rule and fall back to `default_hint`, keeping customer-facing text separate from machine error data.
+- Image dimension decoding is gated behind `criterion_needs_dimensions` and only performed when a `min_resolution` rule is present, with `criteria_uploads_from_validated` lazily opening PIL images inside `with_dimensions=True`.

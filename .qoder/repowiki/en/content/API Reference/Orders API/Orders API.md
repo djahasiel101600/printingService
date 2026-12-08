@@ -6,7 +6,21 @@
 - [views.py](file://backend/apps/orders/views.py)
 - [models.py](file://backend/apps/orders/models.py)
 - [serializers.py](file://backend/apps/orders/serializers.py)
+- [notifications.py](file://backend/apps/orders/services/notifications.py)
+- [lifecycle.py](file://backend/apps/orders/services/lifecycle.py)
+- [notification_views.py](file://backend/apps/notifications/views.py)
+- [notification_models.py](file://backend/apps/notifications/models.py)
+- [notification_serializers.py](file://backend/apps/notifications/serializers.py)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Added new Staff Notification Endpoints section documenting the bell feed API
+- Updated Order Creation Request schema to include product_paid_quantity field
+- Enhanced Quote Response schema with paid_quantity, bonus_quantity, and delivered_quantity fields
+- Added Buy 1 Take 1 promotion tracking details throughout order lifecycle
+- Updated validation rules to account for paid vs delivered quantities
+- Added new workflow examples for staff notifications and promotional order handling
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -14,10 +28,12 @@
 3. [Core Components](#core-components)
 4. [Architecture Overview](#architecture-overview)
 5. [Detailed Component Analysis](#detailed-component-analysis)
-6. [Dependency Analysis](#dependency-analysis)
-7. [Performance Considerations](#performance-considerations)
-8. [Troubleshooting Guide](#troubleshooting-guide)
-9. [Conclusion](#conclusion)
+6. [Staff Notification Endpoints](#staff-notification-endpoints)
+7. [Promotional Order Quantity Tracking](#promotional-order-quantity-tracking)
+8. [Dependency Analysis](#dependency-analysis)
+9. [Performance Considerations](#performance-considerations)
+10. [Troubleshooting Guide](#troubleshooting-guide)
+11. [Conclusion](#conclusion)
 
 ## Introduction
 This document provides comprehensive API documentation for the order management endpoints. It covers:
@@ -26,6 +42,8 @@ This document provides comprehensive API documentation for the order management 
 - Quote generation without creating an order
 - Page-count estimation for uploaded files
 - Admin actions that drive order lifecycle transitions (draft → pending review → approved/queued → printing → ready → completed; plus reject/cancel/reopen/reprint)
+- **New**: Staff notification endpoints for real-time order alerts
+- **Enhanced**: Paid quantity tracking for promotional orders (Buy 1 Take 1)
 - Request/response schemas, validation rules, error responses, and complete workflow examples
 
 The implementation is a Django REST Framework application with DRF views, serializers, and models under the orders app.
@@ -40,19 +58,35 @@ U["urls.py"]
 V["views.py"]
 S["serializers.py"]
 M["models.py"]
+N["services/notifications.py"]
+L["services/lifecycle.py"]
+end
+subgraph "Notifications App"
+NU["urls.py"]
+NV["views.py"]
+NM["models.py"]
+NS["serializers.py"]
 end
 Client["Client / Frontend"] --> U
+AdminClient["Admin Dashboard"] --> NU
 U --> V
 V --> S
 V --> M
+V --> N
+V --> L
 V --> |"Calls"| P["Pricing / Catalogue / Printing services"]
+NU --> NV
+NV --> NM
+NV --> NS
 ```
 
 **Diagram sources**
 - [urls.py:1-67](file://backend/apps/orders/urls.py#L1-L67)
 - [views.py:1-800](file://backend/apps/orders/views.py#L1-L800)
 - [serializers.py:1-414](file://backend/apps/orders/serializers.py#L1-L414)
-- [models.py:1-531](file://backend/apps/orders/models.py#L1-L531)
+- [models.py:1-544](file://backend/apps/orders/models.py#L1-L544)
+- [notification_views.py:1-71](file://backend/apps/notifications/views.py#L1-L71)
+- [notification_models.py:1-91](file://backend/apps/notifications/models.py#L1-L91)
 
 **Section sources**
 - [urls.py:1-67](file://backend/apps/orders/urls.py#L1-L67)
@@ -63,17 +97,21 @@ V --> |"Calls"| P["Pricing / Catalogue / Printing services"]
 - Estimation counts pages and analyzes color modes without side effects.
 - File endpoints support edit, preview, text extraction, and reupload during revision.
 - Admin actions drive state transitions, printer submission, reprint, financial adjustments, and deletion.
+- **New**: Staff notification system provides real-time alerts for new orders via bell feed API.
+- **Enhanced**: Promotional orders track both paid and delivered quantities for Buy 1 Take 1 offers.
 
 Key responsibilities:
 - URLs: route endpoints to views
 - Views: orchestrate validation, storage, pricing, lifecycle, and printer integration
 - Serializers: validate inputs and serialize outputs
 - Models: define entities, constraints, and derived properties
+- **New**: Notifications service handles staff alerting and email delivery
 
 **Section sources**
 - [models.py:27-145](file://backend/apps/orders/models.py#L27-L145)
 - [views.py:212-447](file://backend/apps/orders/views.py#L212-L447)
 - [serializers.py:19-48](file://backend/apps/orders/serializers.py#L19-L48)
+- [notifications.py:136-215](file://backend/apps/orders/services/notifications.py#L136-L215)
 
 ## Architecture Overview
 The API follows a layered approach:
@@ -81,12 +119,14 @@ The API follows a layered approach:
 - View layer handles parsing, validation, authorization, and orchestration
 - Service layer performs pricing, promotion evaluation, file processing, and printer submission
 - Data layer persists orders, files, specs, and history
+- **New**: Notification layer provides staff alerting through dedicated endpoints
 
 ```mermaid
 sequenceDiagram
 participant C as "Client"
 participant R as "Router (urls)"
 participant V as "OrderCreateView"
+participant N as "NotificationService"
 participant S as "Services (pricing/promotions/storage/print_prep)"
 participant DB as "Database"
 C->>R : POST /orders/ (multipart/form-data + JSON)
@@ -98,6 +138,9 @@ V->>DB : Create OrderFile(s) + PrintSpecification
 V->>S : page_count_for / analyze_* / rebuild_print_file
 V->>S : reprice_order / reserve_order_promotion
 V->>DB : Transition to AWAITING_PAYMENT or PENDING_REVIEW
+V->>N : notify_staff_of_placement()
+N->>DB : Create Notification rows
+N->>DB : Enqueue staff emails
 V-->>C : 201 {order, quote, processing}
 ```
 
@@ -105,6 +148,7 @@ V-->>C : 201 {order, quote, processing}
 - [urls.py:30-43](file://backend/apps/orders/urls.py#L30-L43)
 - [views.py:212-447](file://backend/apps/orders/views.py#L212-L447)
 - [models.py:27-145](file://backend/apps/orders/models.py#L27-L145)
+- [notifications.py:136-215](file://backend/apps/orders/services/notifications.py#L136-L215)
 
 ## Detailed Component Analysis
 
@@ -133,7 +177,7 @@ All endpoints are relative to the orders app base path.
     - order_mode: "custom" | "catalogue"
     - For catalogue: product_id, product_quantity, optional promotion
     - For custom: files[] with page_count and print options, or top-level page_count and print options
-  - Response: 200 with lines, gross_subtotal, discount_total, subtotal, applied_promotions, min_partial_peso
+  - Response: 200 with lines, gross_subtotal, discount_total, subtotal, applied_promotions, min_partial_peso, **and paid_quantity/bonus_quantity/delivered_quantity for Buy 1 Take 1**
 
 - Estimate pages (no order created)
   - Method: POST
@@ -359,6 +403,8 @@ Response:
 - quote: null or quote object
 - processing: boolean indicating async processing
 
+**Updated** The order response now includes `product_paid_quantity` for catalogue orders with promotions, tracking the actual number of pieces the customer paid for versus the delivered quantity.
+
 **Section sources**
 - [views.py:212-447](file://backend/apps/orders/views.py#L212-L447)
 - [serializers.py:245-315](file://backend/apps/orders/serializers.py#L245-L315)
@@ -373,6 +419,9 @@ Response:
 - gross_subtotal, discount_total, subtotal
 - applied_promotions
 - min_partial_peso
+- **New**: For Buy 1 Take 1 promotions: paid_quantity, bonus_quantity, delivered_quantity
+
+**Updated** The quote response now includes detailed quantity breakdown for promotional orders, showing how many pieces were paid for versus delivered.
 
 **Section sources**
 - [views.py:449-501](file://backend/apps/orders/views.py#L449-L501)
@@ -409,6 +458,7 @@ Response:
 - File edits require order in editable statuses or shop admin
 - Reupload allowed only in revision_requested
 - Admin actions enforce role checks and current status transitions
+- **New**: Buy 1 Take 1 promotions validate paid_quantity against product limits and per-customer allowances
 
 **Section sources**
 - [views.py:212-447](file://backend/apps/orders/views.py#L212-L447)
@@ -442,6 +492,7 @@ participant Client as "Client"
 participant API as "POST /orders/"
 participant Proc as "Processing"
 participant Pricing as "Pricing/Promotions"
+participant Notif as "Notification Service"
 participant DB as "Database"
 Client->>API : multipart files + spec + per_file_specs
 API->>Proc : validate_upload_batch
@@ -449,11 +500,15 @@ API->>DB : create Order(DRAFT) + OrderFile(s) + Spec
 API->>Proc : page_count_for / analyze_* / rebuild_print_file
 API->>Pricing : reprice_order / reserve_order_promotion
 API->>DB : transition to AWAITING_PAYMENT or PENDING_REVIEW
+API->>Notif : notify_staff_of_placement()
+Notif->>DB : Create Notification rows
+Notif->>DB : Enqueue staff emails
 API-->>Client : 201 {order, quote, processing}
 ```
 
 **Diagram sources**
 - [views.py:212-447](file://backend/apps/orders/views.py#L212-L447)
+- [notifications.py:136-215](file://backend/apps/orders/services/notifications.py#L136-L215)
 
 #### Workflow 2: Quote before ordering
 ```mermaid
@@ -461,10 +516,13 @@ sequenceDiagram
 participant Client as "Client"
 participant API as "POST /orders/quote/"
 participant Pricing as "compute_quote / evaluate_promotion"
+participant B1T1 as "Buy 1 Take 1 Logic"
 Client->>API : JSON {order_mode, files/specs, promotion?}
 API->>Pricing : compute_quote(specs)
+API->>B1T1 : resolve_b1t1_delivered_quantity()
+B1T1-->>API : paid_quantity, bonus_quantity, delivered_quantity
 API->>Pricing : evaluate_promotion(...)
-API-->>Client : 200 {lines, gross_subtotal, discount_total, subtotal, applied_promotions, min_partial_peso}
+API-->>Client : 200 {lines, gross_subtotal, discount_total, subtotal, applied_promotions, min_partial_peso, paid_quantity?, bonus_quantity?, delivered_quantity?}
 ```
 
 **Diagram sources**
@@ -522,11 +580,107 @@ Hold --> ReturnHold["Return failure with hold"]
 **Diagram sources**
 - [views.py:1323-1549](file://backend/apps/orders/views.py#L1323-L1549)
 
+## Staff Notification Endpoints
+
+The staff notification system provides real-time alerts to shop staff when new orders are placed. These endpoints are separate from the main orders API and live in the notifications app.
+
+### Staff Bell Feed API
+
+- **Get notification feed**
+  - Method: GET
+  - Path: /api/notifications/
+  - Auth: Shop staff required
+  - Query params:
+    - unread_only: "1" | "true" | "yes" | "on" (filter to unread only)
+    - limit: integer 1-50 (default 20, clamped to max)
+  - Response: 200 with {results: [...], unread_count: number}
+
+- **Mark notifications as read**
+  - Method: POST
+  - Path: /api/notifications/read/
+  - Auth: Shop staff required
+  - Body: {ids: [number]} OR {all: true}
+  - Response: 200 with {updated: number}
+
+### Notification Model Fields
+- id: unique identifier
+- kind: "new_order" (currently only staff kinds)
+- title: human-readable title
+- body: notification body with order facts
+- payload: deep-link data {order_id, tracking_id, amount, href}
+- order: foreign key to Order (nullable)
+- created_at: timestamp
+- read_at: timestamp when dismissed
+
+### Staff Notification Behavior
+- **Idempotent**: Each order generates at most one notification per staff member
+- **Best-effort**: Notification failures never break order processing
+- **Dual channel**: Creates both in-app notifications and emails
+- **Filtered recipients**: Only active admins and approvers receive alerts
+- **Placement detection**: Only notifies on first exit from draft status
+
+### Notification Payload Structure
+```json
+{
+  "id": 123,
+  "kind": "new_order",
+  "title": "New order from Ana Reyes",
+  "body": "PSP-STAFF-0001 · A4 Document Printing · 20 · PHP 350.00",
+  "payload": {
+    "order_id": 456,
+    "tracking_id": "PSP-STAFF-0001",
+    "amount": "350.00",
+    "href": "/admin/orders/456"
+  },
+  "order": 456,
+  "created_at": "2024-01-01T10:30:00Z",
+  "read_at": null
+}
+```
+
+**Section sources**
+- [notification_views.py:1-71](file://backend/apps/notifications/views.py#L1-L71)
+- [notification_models.py:1-91](file://backend/apps/notifications/models.py#L1-L91)
+- [notification_serializers.py:1-35](file://backend/apps/notifications/serializers.py#L1-L35)
+- [notifications.py:136-215](file://backend/apps/orders/services/notifications.py#L136-L215)
+
+## Promotional Order Quantity Tracking
+
+For promotional orders using Buy 1 Take 1 offers, the system tracks both the quantity the customer paid for and the total quantity delivered. This distinction is crucial because promotional orders may print more than what was paid for.
+
+### Key Fields
+- **product_quantity**: Total pieces the shop must print (paid + free)
+- **product_paid_quantity**: Pieces the customer actually paid for
+- **product_bonus_quantity**: Free pieces given away (calculated as product_quantity - product_paid_quantity)
+
+### Quote Response Enhancement
+When a Buy 1 Take 1 promotion applies, the quote response includes:
+- paid_quantity: Number of pieces the customer pays for
+- bonus_quantity: Number of free pieces added
+- delivered_quantity: Total pieces to be printed (paid + bonus)
+
+### Validation Rules
+- product_paid_quantity must be ≤ product_quantity
+- Bonus quantity cannot exceed per-customer allowance limits
+- Buy 1 Take 1 thresholds must be met (e.g., "buy 2 get 2 free")
+- Historical orders without product_paid_quantity are treated as custom orders
+
+### Admin Updates
+When administrators modify order quantities, the system automatically recalculates product_paid_quantity to maintain the promotional gift integrity while adjusting the paid count accordingly.
+
+**Section sources**
+- [models.py:101-106](file://backend/apps/orders/models.py#L101-L106)
+- [models.py:161-166](file://backend/apps/orders/models.py#L161-L166)
+- [views.py:378-395](file://backend/apps/orders/views.py#L378-L395)
+- [views.py:2253-2264](file://backend/apps/orders/views.py#L2253-L2264)
+
 ## Dependency Analysis
 - URLs depend on views for endpoint mapping
 - Views depend on serializers for validation and serialization
 - Views depend on models for persistence and derived properties
 - Views call external services for pricing, promotions, file processing, and printer integration
+- **New**: Views integrate with notification services for staff alerting
+- **New**: Notifications app provides dedicated endpoints independent of orders app
 
 ```mermaid
 graph LR
@@ -537,13 +691,19 @@ V --> PS["Pricing Services"]
 V --> PR["Promotions Services"]
 V --> PP["Print Prep / Processing"]
 V --> PT["Printing Services"]
+V --> NS["Notification Services"]
+NU["notifications/urls.py"] --> NV["notifications/views.py"]
+NV --> NM["notifications/models.py"]
+NV --> NS
 ```
 
 **Diagram sources**
 - [urls.py:1-67](file://backend/apps/orders/urls.py#L1-L67)
 - [views.py:1-800](file://backend/apps/orders/views.py#L1-L800)
 - [serializers.py:1-414](file://backend/apps/orders/serializers.py#L1-L414)
-- [models.py:1-531](file://backend/apps/orders/models.py#L1-L531)
+- [models.py:1-544](file://backend/apps/orders/models.py#L1-L544)
+- [notification_views.py:1-71](file://backend/apps/notifications/views.py#L1-L71)
+- [notification_models.py:1-91](file://backend/apps/notifications/models.py#L1-L91)
 
 **Section sources**
 - [urls.py:1-67](file://backend/apps/orders/urls.py#L1-L67)
@@ -555,6 +715,8 @@ V --> PT["Printing Services"]
 - Preview endpoints are throttled to protect resources
 - Use pagination for list endpoints to limit payload sizes
 - Prefer minimal fields in list responses; detailed payloads are available via detail endpoints
+- **New**: Notification feed is limited to 50 entries maximum to prevent large payloads
+- **New**: Staff notifications use database-level deduplication to avoid duplicate alerts
 
 [No sources needed since this section provides general guidance]
 
@@ -566,6 +728,8 @@ Common issues and resolutions:
 - Promotion errors: verify promotion identifier or code; check eligibility
 - Printer submission failures: order moves to on_hold; review logs and retry after resolving issues
 - Tracking not found: confirm tracking_id and contact match; verify guest cookie establishment
+- **New**: Missing staff notifications: verify user has admin/approver role and is active; check notification feed permissions
+- **New**: Incorrect promotional quantities: verify product_paid_quantity vs product_quantity relationship; check Buy 1 Take 1 thresholds
 
 **Section sources**
 - [views.py:193-209](file://backend/apps/orders/views.py#L193-L209)
@@ -573,6 +737,6 @@ Common issues and resolutions:
 - [views.py:978-1549](file://backend/apps/orders/views.py#L978-L1549)
 
 ## Conclusion
-The Orders API provides robust CRUD operations, lifecycle management, quoting, estimation, and file handling tailored for a printing service. Validation and error handling are explicit, and admin actions enforce a controlled state machine. Use the workflows and schemas above to integrate clients effectively.
+The Orders API provides robust CRUD operations, lifecycle management, quoting, estimation, and file handling tailored for a printing service. With the addition of staff notification endpoints and enhanced promotional order quantity tracking, the system now offers real-time alerting capabilities and precise control over promotional order fulfillment. Validation and error handling are explicit, and admin actions enforce a controlled state machine. Use the workflows and schemas above to integrate clients effectively.
 
 [No sources needed since this section summarizes without analyzing specific files]
